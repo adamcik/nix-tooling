@@ -23,6 +23,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: $/actions/verify-actions-lock
-      - uses: $/actions/run-ci
+      - uses: $/actions/nix-setup
         with:
           make-space: ${{ inputs.make-space || 'false' }}
+      - uses: $/actions/nix-check
