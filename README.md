@@ -7,7 +7,7 @@ flakes and `flake-parts`. Import `common` and the language modules you need, the
 You choose the modules explicitly. They do not detect languages, build applications,
 manage dependencies, or add development shells. A separate
 [GitHub Actions setup action](#github-actions) installs Nix without choosing what your
-CI runs.
+CI runs; optional check actions provide a standard CI sequence.
 
 ## Setup
 
@@ -185,6 +185,35 @@ evaluation only, `nix flake check` to build declared checks, or a selected `nix 
 target. The installer enables flakes and uses the job's GitHub token for Nix fetches by
 default.
 
+### Formatting and Flake Checks
+
+After checkout, use `actions/run-ci` to run Nix setup, formatting validation, and flake
+checks in that order:
+
+```yaml
+- uses: actions/checkout@main
+  with:
+    persist-credentials: false
+- uses: adamcik/nix-tooling/actions/verify-actions-lock@main
+- uses: adamcik/nix-tooling/actions/run-ci@main
+```
+
+Use these branch references with a generated `.github/workflows/actions.lock`, as
+described below. `run-ci` reuses `$/actions/nix-setup` and `$/actions/nix-check` at its
+own repository commit; the dependency lockfile covers their external action
+dependencies. It does not check out code or verify the lockfile itself. Verify before
+running it rather than also calling `nix-setup`. It accepts the same inputs and runner
+restrictions as `nix-setup`.
+
+If you need cache setup or other steps between installation and checks, call
+`nix-setup`, your custom steps, and `actions/nix-check@main` separately. `nix-check`
+requires Nix with flakes enabled and a formatter that accepts treefmt's `--ci` flag. It
+runs `nix fmt -- --ci`, then `nix flake check --print-build-logs`, stopping on failure.
+Treefmt's CI mode disables its cache and fails if formatting changes are needed; it can
+rewrite checkout files before failing, so this is not a read-only check. Neither action
+commits changes or updates dependency locks explicitly. Flake checking has no `--ci`
+mode; normal Nix parallelism settings apply without a forced `--max-jobs` limit.
+
 ### Actions Dependency Lockfiles
 
 `actions/verify-actions-lock` installs the pinned gh-actions-lock release and runs
@@ -210,8 +239,8 @@ outside `nix flake check`.
 Generate `.github/workflows/actions.lock` after adding the action call, using
 `gh actions-lock --no-interactive --no-narrow` to preserve existing SHA pins and version
 comments. This action only verifies: it does not generate locks, accept moved pins, or
-ignore local actions. Resolve unsupported local actions and remote reusable workflow
-coverage separately before adoption.
+ignore local actions. Use `$/` references for same-repository actions so their
+dependencies can be locked. Remote reusable workflow calls are not covered.
 
 ### Lockfile Version Changes
 
@@ -313,11 +342,14 @@ small sample files. The `nix-setup` check validates the action and workflow sche
 tests the setup guards without installing Nix or deleting runner software. The
 `verify-actions-lock` check validates the composite action and tests command ordering
 and failure propagation with a fake `gh`, without network access. It does not substitute
-for upstream provenance verification in consumer CI.
+for upstream provenance verification in consumer CI. The `nix-ci` check validates the
+check and wrapper action schemas, setup input forwarding, command order, and failure
+propagation with a fake `nix`.
 
-The GitHub CI workflow uses the local setup action before running flake checks. Its
-manual trigger can enable `make-space` to exercise cleanup on a disposable runner;
-normal push and pull-request runs leave cleanup disabled.
+The GitHub CI workflow uses `$/` references to verify its Actions lockfile and run the
+CI wrapper at the workflow's commit. Its manual trigger can enable `make-space` to
+exercise cleanup on a disposable runner; normal push and pull-request runs leave cleanup
+disabled.
 
 This repository tests `x86_64-linux` only. Your repository chooses its own systems; the
 exported modules do not set them.

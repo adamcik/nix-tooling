@@ -1,0 +1,12 @@
+name: Check Nix project
+description: Validate treefmt formatting and build flake checks using an existing Nix installation.
+
+runs:
+  using: composite
+  steps:
+    - name: Check formatting
+      shell: bash
+      run: nix fmt -- --ci
+    - name: Run flake checks
+      shell: bash
+      run: nix flake check --print-build-logs

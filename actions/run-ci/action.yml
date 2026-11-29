@@ -1,0 +1,31 @@
+name: Run Nix CI
+description: Set up Nix, validate treefmt formatting, and build flake checks in a checked-out repository.
+
+inputs:
+  github-token:
+    description: Token for Nix fetches from github.com; falls back to the job token when omitted.
+    required: false
+  make-space:
+    description: Remove preinstalled tools and expand /nix before installation (true or false).
+    required: false
+    default: "false"
+  trust-runner-user:
+    description: Add the runner user to Nix trusted-users (true or false).
+    required: false
+    default: "true"
+  extra-conf:
+    description: Additional configuration appended to /etc/nix/nix.conf.
+    required: false
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Nix
+      uses: $/actions/nix-setup
+      with:
+        github-token: ${{ inputs.github-token }}
+        make-space: ${{ inputs.make-space }}
+        trust-runner-user: ${{ inputs.trust-runner-user }}
+        extra-conf: ${{ inputs.extra-conf }}
+    - name: Check project
+      uses: $/actions/nix-check
