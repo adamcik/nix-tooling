@@ -13,17 +13,13 @@ pkgs.runCommand "nix-ci-check"
     cp ${../actions/nix-check/action.yml} action.yml
     action-validator action.yml
     yq -o=json action.yml > check.json
-    chmod u+w action.yml
-    cp ${../actions/run-ci/action.yml} action.yml
-    action-validator action.yml
-    yq -o=json action.yml > ci.json
-    yq -o=json ${../actions/nix-setup/action.yml} > setup.json
     yq -o=json ${../.github/workflows/ci.yml} > workflow.json
 
     jq -e '
-      (.jobs.nix.steps | length) == 3 and
+      (.jobs.nix.steps | length) == 4 and
       .jobs.nix.steps[1].uses == "$/actions/verify-actions-lock" and
-      .jobs.nix.steps[2].uses == "$/actions/run-ci" and
+      .jobs.nix.steps[2].uses == "$/actions/nix-setup" and
+      .jobs.nix.steps[3].uses == "$/actions/nix-check" and
       (.jobs.nix.steps | all(.if == null and .["continue-on-error"] == null)) and
       .jobs.nix.steps[2].with["make-space"] == "\u0024{{ inputs.make-space || \u0027false\u0027 }}"
     ' workflow.json > /dev/null
@@ -35,20 +31,6 @@ pkgs.runCommand "nix-ci-check"
       .runs.steps[0].run == "nix fmt -- --ci" and
       .runs.steps[1].run == "nix flake check --print-build-logs"
     ' check.json > /dev/null
-    jq -e --slurpfile setup setup.json '
-      .inputs == $setup[0].inputs and
-      .runs.using == "composite" and
-      (.runs.steps | length) == 2 and
-      (.runs.steps | all(.if == null and .["continue-on-error"] == null)) and
-      .runs.steps[0].uses == "$/actions/nix-setup" and
-      .runs.steps[0].with == {
-        "github-token": "\u0024{{ inputs.github-token }}",
-        "make-space": "\u0024{{ inputs.make-space }}",
-        "trust-runner-user": "\u0024{{ inputs.trust-runner-user }}",
-        "extra-conf": "\u0024{{ inputs.extra-conf }}"
-      } and
-      .runs.steps[1].uses == "$/actions/nix-check"
-    ' ci.json > /dev/null
 
     # Model the runner's default success gating and bash -e -o pipefail.
     jq -r '.runs.steps[].run' check.json > check.sh
