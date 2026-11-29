@@ -47,6 +47,11 @@
           };
         in
         {
+          # actionlint 1.7.12 predates GitHub's same-repository reference syntax.
+          treefmt.settings.formatter.actionlint.options = [
+            "-ignore"
+            ''^specifying action "\$/actions/(verify-actions-lock|run-ci)" in invalid format because ref is missing\.''
+          ];
           checks.modules-format = composed.checks.${system}.treefmt;
           checks.modules-rumdl = composed.checks.${system}.rumdl;
           checks.modules-ruff = composed.checks.${system}.ruff;
@@ -71,6 +76,7 @@
           };
           checks.nix-setup = import ./tests/nix-setup.nix { inherit pkgs; };
           checks.verify-actions-lock = import ./tests/verify-actions-lock.nix { inherit pkgs; };
+          checks.nix-ci = import ./tests/nix-ci.nix { inherit pkgs; };
           checks.actionlint = import ./tests/actionlint.nix {
             inherit pkgs;
             actionlint = config.treefmt.programs.actionlint.package;
