@@ -4,12 +4,30 @@ pkgs.runCommand "nix-ci-check"
   {
     nativeBuildInputs = [
       pkgs.action-validator
+      pkgs.actionlint
       pkgs.yq-go
       pkgs.jq
       pkgs.shellcheck
     ];
   }
   ''
+    # actionlint discovers repository configuration from a .git directory.
+    mkdir -p .git .github/workflows
+    cp ${../.github/actionlint.yaml} .github/actionlint.yaml
+    cp ${../.github/workflows/ci.yml} .github/workflows/ci.yml
+    chmod u+w .github/workflows/ci.yml
+    actionlint .github/workflows/ci.yml
+
+    # Keep missing remote refs and unlisted self references visible.
+    for action in actions/checkout '$/actions/unlisted'; do
+      sed "s|\$/actions/nix-check|$action|" ${../.github/workflows/ci.yml} > .github/workflows/ci.yml
+      if actionlint .github/workflows/ci.yml > rejected.log 2>&1; then
+        echo "Suppressed invalid action reference: $action" >&2
+        exit 1
+      fi
+      grep -F 'ref is missing' rejected.log
+    done
+
     cp ${../actions/nix-check/action.yml} action.yml
     action-validator action.yml
     yq -o=json action.yml > check.json
