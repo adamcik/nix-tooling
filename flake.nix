@@ -48,6 +48,7 @@
         in
         {
           # actionlint 1.7.12 predates GitHub's same-repository reference syntax.
+          # https://github.com/rhysd/actionlint/issues/711
           treefmt.settings.formatter.actionlint.options = [
             "-ignore"
             ''^specifying action "\$/actions/(verify-actions-lock|nix-setup|nix-check)" in invalid format because ref is missing\.''
