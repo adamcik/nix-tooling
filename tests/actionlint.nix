@@ -1,5 +1,10 @@
 { pkgs, actionlint }:
+assert actionlint.outPath == pkgs.actionlint.outPath;
 pkgs.runCommand "actionlint-runner-labels-check" { nativeBuildInputs = [ actionlint ]; } ''
+  lint() {
+    actionlint -config-file ${./fixtures/.github/actionlint.yaml} -
+  }
+
   workflow() {
     cat <<EOF
   on: push
@@ -12,10 +17,10 @@ pkgs.runCommand "actionlint-runner-labels-check" { nativeBuildInputs = [ actionl
   }
 
   for labels in ubuntu-24.04 ubuntu-26.04 ubuntu-26.04-arm '[self-hosted, linux, ubuntu-26.04]'; do
-    workflow "$labels" 'echo ok' | actionlint -
+    workflow "$labels" 'echo ok' | lint
   done
 
-  cat <<'EOF' | actionlint -
+  cat <<'EOF' | lint
   on: push
   jobs:
     check:
@@ -31,7 +36,7 @@ pkgs.runCommand "actionlint-runner-labels-check" { nativeBuildInputs = [ actionl
     labels="$1"
     command="$2"
     diagnostic="$3"
-    if workflow "$labels" "$command" | actionlint - > rejected.log 2>&1; then
+    if workflow "$labels" "$command" | lint > rejected.log 2>&1; then
       echo "Accepted invalid workflow: $labels / $command" >&2
       exit 1
     fi
@@ -39,8 +44,8 @@ pkgs.runCommand "actionlint-runner-labels-check" { nativeBuildInputs = [ actionl
   }
 
   reject ubuntu-99.04 'echo ok' '[runner-label]'
-  reject '[ubuntu-26.04, windows-2025]' 'echo ok' 'conflicts with label'
-  reject '[ubuntu-26.04, ubuntu-24.04]' 'echo ok' 'conflicts with label'
+  reject '[ubuntu-24.04, windows-2025]' 'echo ok' 'conflicts with label'
   reject ubuntu-26.04 'echo $value' '[shellcheck]'
+  reject ubuntu-26.04 $'print(undefined_name)\n        shell: python' '[pyflakes]'
   touch "$out"
 ''
