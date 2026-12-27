@@ -28,6 +28,11 @@
         flakeCheck = true;
         programs.nixfmt.enable = true;
         programs.actionlint.enable = true;
+        # Keep repository config discovery until actionlint recognizes both images.
+        settings.formatter.actionlint.options = [
+          "-ignore"
+          ''^label "ubuntu-26\.04(-arm)?" is unknown\.''
+        ];
         programs.rumdl-format = {
           enable = true;
           includes = [

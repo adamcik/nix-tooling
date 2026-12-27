@@ -75,6 +75,7 @@
           checks.actionlint = import ./tests/actionlint.nix {
             inherit pkgs;
             actionlint = config.treefmt.programs.actionlint.package;
+            options = config.treefmt.settings.formatter.actionlint.options;
           };
           checks.markdown = import ./tests/markdown.nix {
             inherit pkgs;

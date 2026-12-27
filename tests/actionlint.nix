@@ -1,8 +1,12 @@
-{ pkgs, actionlint }:
+{
+  pkgs,
+  actionlint,
+  options,
+}:
 assert actionlint.outPath == pkgs.actionlint.outPath;
 pkgs.runCommand "actionlint-runner-labels-check" { nativeBuildInputs = [ actionlint ]; } ''
   lint() {
-    actionlint -config-file ${./fixtures/.github/actionlint.yaml} -
+    actionlint ${pkgs.lib.escapeShellArgs options} -
   }
 
   workflow() {
@@ -44,6 +48,7 @@ pkgs.runCommand "actionlint-runner-labels-check" { nativeBuildInputs = [ actionl
   }
 
   reject ubuntu-99.04 'echo ok' '[runner-label]'
+  reject ubuntu-26.04-ar 'echo ok' '[runner-label]'
   reject '[ubuntu-24.04, windows-2025]' 'echo ok' 'conflicts with label'
   reject ubuntu-26.04 'echo $value' '[shellcheck]'
   reject ubuntu-26.04 $'print(undefined_name)\n        shell: python' '[pyflakes]'
