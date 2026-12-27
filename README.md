@@ -86,11 +86,20 @@ are exempt from the line-length rule. Remaining lint diagnostics are reported, b
 `rumdl fmt` does not fail solely for unfixable lint issues. The common module also adds
 a separate, read-only `checks.rumdl` so those issues fail `nix flake check`.
 
-The common module patches actionlint's hosted-runner table to recognize Ubuntu 26.04 and
-its ARM image while preserving unknown-label, OS-conflict, and shell checks. Remove the
-local package patch when upstream includes these labels. Consumers must update their
-pinned nix-tooling flake input to receive the fix; updating only the setup action's
-commit does not change the formatter.
+The common module uses stock nixpkgs actionlint so Nix can reuse binaries from
+`cache.nixos.org`. Update the nix-tooling flake input, not just the setup action, and
+remove any override that forces stock actionlint.
+
+If actionlint reports unknown Ubuntu 26.04 labels, add them to
+`.github/actionlint.yaml`:
+
+```yaml
+self-hosted-runner:
+  labels: [ubuntu-26.04, ubuntu-26.04-arm]
+```
+
+This allows the labels without checking them for OS conflicts. Remove them once
+actionlint recognizes both images.
 
 `nix flake check` automatically includes `checks.treefmt`. That check fails if files
 need formatting or actionlint reports errors. `checks.rumdl` checks Markdown lint rules
