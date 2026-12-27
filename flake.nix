@@ -47,6 +47,8 @@
           };
         in
         {
+          packages.actionlint-release = pkgs.callPackage ./packages/actionlint-release.nix { };
+          checks.actionlint-release = config.packages.actionlint-release;
           checks.modules-format = composed.checks.${system}.treefmt;
           checks.modules-rumdl = composed.checks.${system}.rumdl;
           checks.modules-ruff = composed.checks.${system}.ruff;
