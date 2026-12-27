@@ -90,16 +90,9 @@ The common module uses stock nixpkgs actionlint so Nix can reuse binaries from
 `cache.nixos.org`. Update the nix-tooling flake input, not just the setup action, and
 remove any override that forces stock actionlint.
 
-If actionlint reports unknown Ubuntu 26.04 labels, add them to
-`.github/actionlint.yaml`:
-
-```yaml
-self-hosted-runner:
-  labels: [ubuntu-26.04, ubuntu-26.04-arm]
-```
-
-This allows the labels without checking them for OS conflicts. Remove them once
-actionlint recognizes both images.
+The formatter ignores unknown-label errors for `ubuntu-26.04` and `ubuntu-26.04-arm`
+without overriding repository actionlint settings. OS conflict checks for these two
+labels require a version of actionlint that recognizes them.
 
 `nix flake check` automatically includes `checks.treefmt`. That check fails if files
 need formatting or actionlint reports errors. `checks.rumdl` checks Markdown lint rules
