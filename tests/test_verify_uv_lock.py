@@ -51,6 +51,58 @@ class VerifyLockTest(unittest.TestCase):
             _check(self.path, self.now, self.release)
         _check(self.path, self.now + dt.timedelta(days=7), self.release)
 
+    def test_online_requires_pypi_but_not_lock_timestamps(self):
+        def unavailable(*_):
+            raise OSError("PyPI unavailable")
+
+        with self.assertRaises(OSError):
+            _check(self.path, self.now, unavailable)
+
+        self.path.write_text(
+            _lock.replace(', upload-time = "2020-01-01T00:00:00Z"', "")
+        )
+        with self.assertRaisesRegex(ValueError, "recheck"):
+            _check(self.path, self.now, self.release)
+        _check(self.path, self.now + dt.timedelta(days=7), self.release)
+
+    def offline(self, approval=""):
+        def unexpected_request(*_):
+            self.fail("Offline verification requested PyPI metadata")
+
+        _check(self.path, self.now, unexpected_request, approval, offline=True)
+
+    def test_offline_uses_latest_wheel_or_sdist_without_fetching(self):
+        self.offline()
+        recent = f'{{ url = "{_url}.other", hash = "sha256:{_digest}", upload-time = "2026-12-28T01:00:00+01:00" }}'
+        for lock in [
+            _lock + "sdist = " + recent,
+            _lock.replace("wheels = [", f"wheels = [{recent},"),
+        ]:
+            self.path.write_text(lock)
+            with (
+                self.subTest(lock=lock),
+                self.assertRaisesRegex(ValueError, "2027-01-04"),
+            ):
+                self.offline()
+
+        self.policy(_week + _constraint + _cutoff)
+        self.offline("transitive==1.0")
+
+    def test_offline_exception_still_requires_valid_times(self):
+        self.policy(_week + _constraint + _cutoff)
+        for field in [
+            "",
+            ', upload-time = "bad"',
+            ', upload-time = "2020-01-01T00:00:00"',
+            ', upload-time = "2099-01-01T00:00:00Z"',
+        ]:
+            self.path.write_text(
+                _lock
+                + f'sdist = {{ url = "{_url}.tar.gz", hash = "sha256:{_digest}"{field} }}'
+            )
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.offline("transitive==1.0")
+
     def test_minimum_and_longer_cooldowns(self):
         later = self.now + dt.timedelta(days=3)
         self.policy('exclude-newer = "3 days"')
