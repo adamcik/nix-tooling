@@ -1,0 +1,26 @@
+name: Verify uv lockfile cooldown
+description: Enforce the workspace uv cooldown (minimum three days) before installation. Requires Python 3.11+.
+inputs:
+  offline:
+    description: Set true only for trusted locks. Trusts uv.lock upload times without checking PyPI URLs, hashes or yanked status.
+    required: false
+    default: 'false'
+  security-pins:
+    description: Trusted CI approvals, one canonical name==version per line. Never derive from PR content.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Check locked artifact cooldowns
+      shell: bash
+      env:
+        UV_APPROVED_PINS: ${{ inputs.security-pins }}
+        OFFLINE: ${{ inputs.offline }}
+      run: |
+        case "$OFFLINE" in
+          true) args=(--offline) ;;
+          false) args=() ;;
+          *) echo 'offline must be true or false' >&2; exit 1 ;;
+        esac
+        python3 -IS "$GITHUB_ACTION_PATH/verify_uv_lock.py" "${args[@]}" "$GITHUB_WORKSPACE/uv.lock"

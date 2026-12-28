@@ -66,6 +66,7 @@
               system
               ;
           };
+          checks.verify-uv-lock = import ./tests/verify-uv-lock.nix { inherit pkgs; };
           checks.lockfile-version-changes = import ./tests/lockfile-version-changes.nix {
             inherit pkgs;
           };
