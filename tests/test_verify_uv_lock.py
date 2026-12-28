@@ -1,34 +1,46 @@
 import datetime as dt
 import pathlib
 import runpy
+import tempfile
 import unittest
 
 _root = pathlib.Path(__file__).resolve().parents[1]
-_verify = runpy.run_path(_root / "actions/verify-uv-lock/verify_uv_lock.py")["verify"]
+_check = runpy.run_path(_root / "actions/verify-uv-lock/verify_uv_lock.py")["check"]
+
+_url = "https://files.pythonhosted.org/example.whl"
+_digest = "a" * 64
+_package = f"""
+[[package]]
+name = "transitive"
+version = "1.0"
+source = {{ registry = "https://pypi.org/simple" }}
+wheels = [
+    {{ url = "{_url}", hash = "sha256:{_digest}", upload-time = "2020-01-01T00:00:00Z" }},
+]
+"""
+_lock = "version = 1\n" + _package
+_week = 'exclude-newer = "1 week"\n'
+_constraint = 'constraint-dependencies = ["transitive==1.0"]\n'
+_cutoff = 'exclude-newer-package = { transitive = "0 days" }\n'
 
 
 class VerifyLockTest(unittest.TestCase):
     def setUp(self):
-        self.uv = {"exclude-newer": "1 week"}
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path = root / "uv.lock"
+        self.path.write_text(_lock)
+        self.project = root / "pyproject.toml"
+        self.policy(_week)
         self.now = dt.datetime(2026, 12, 28, tzinfo=dt.UTC)
-        self.file = {
-            "url": "https://files.pythonhosted.org/example.whl",
-            "hash": "sha256:" + "a" * 64,
-            "upload-time": "2020-01-01T00:00:00Z",
-        }
-        self.package = {
-            "source": {"registry": "https://pypi.org/simple"},
-            "name": "transitive",
-            "version": "1.0",
-            "wheels": [self.file],
-        }
-        self.lock = {"version": 1, "package": [self.package]}
         self.record = {
-            "url": self.file["url"],
-            "digests": {"sha256": "a" * 64},
+            "url": _url,
+            "digests": {"sha256": _digest},
             "upload_time_iso_8601": self.now.isoformat(),
             "yanked": False,
         }
+
+    def policy(self, settings):
+        self.project.write_text("[tool.uv]\n" + settings)
 
     def release(self, name, version):
         self.assertEqual((name, version), ("transitive", "1.0"))
@@ -36,77 +48,78 @@ class VerifyLockTest(unittest.TestCase):
 
     def test_registry_time_overrides_forged_timestamp(self):
         with self.assertRaisesRegex(ValueError, "2027-01-04"):
-            _verify(self.lock, self.now, self.release, self.uv)
-        _verify(self.lock, self.now + dt.timedelta(days=7), self.release, self.uv)
+            _check(self.path, self.now, self.release)
+        _check(self.path, self.now + dt.timedelta(days=7), self.release)
 
     def test_minimum_and_longer_cooldowns(self):
         later = self.now + dt.timedelta(days=3)
-        _verify(self.lock, later, self.release, {"exclude-newer": "3 days"})
-        for policy in [{}, {"exclude-newer": "2 days"}, self.uv]:
+        self.policy('exclude-newer = "3 days"')
+        _check(self.path, later, self.release)
+        for policy in ["", 'exclude-newer = "2 days"', _week]:
+            self.policy(policy)
             with self.subTest(policy=policy), self.assertRaises(ValueError):
-                _verify(self.lock, later, self.release, policy)
+                _check(self.path, later, self.release)
 
     def test_security_exception_requires_both_pins_and_matching_lock(self):
-        self.uv["exclude-newer-package"] = {"transitive": "0 days"}
         pin = "transitive==1.0"
-        with self.assertRaises(ValueError):
-            _verify(self.lock, self.now, self.release, self.uv, pin)
-        self.uv["constraint-dependencies"] = [pin]
+        settings = _constraint + _cutoff
+        self.policy(_week + settings)
+        _check(self.path, self.now, self.release, pin)
         for approval in ["", "transitive==1.1", "transitive>=1.0"]:
             with self.subTest(approval=approval), self.assertRaises(ValueError):
-                _verify(self.lock, self.now, self.release, self.uv, approval)
-        _verify(self.lock, self.now, self.release, self.uv, pin)
-        for cutoff in [{}, {"transitive": "1 day"}]:
-            policy = dict(self.uv, **{"exclude-newer-package": cutoff})
-            with self.subTest(cutoff=cutoff), self.assertRaises(ValueError):
-                _verify(self.lock, self.now, self.release, policy, pin)
-        self.uv["constraint-dependencies"] = ["transitive==1.1"]
+                _check(self.path, self.now, self.release, approval)
+        for partial in [_cutoff, _constraint, settings.replace("0 days", "1 day")]:
+            self.policy(_week + partial)
+            with self.subTest(partial=partial), self.assertRaises(ValueError):
+                _check(self.path, self.now, self.release, pin)
+        self.policy(_week + settings.replace("1.0", "1.1"))
         with self.assertRaisesRegex(ValueError, "recheck"):
-            _verify(self.lock, self.now, self.release, self.uv, "transitive==1.1")
+            _check(self.path, self.now, self.release, "transitive==1.1")
 
     def test_approved_pin_still_requires_artifact_verification(self):
-        pin = "transitive==1.0"
-        self.uv["constraint-dependencies"] = [pin]
-        self.uv["exclude-newer-package"] = {"transitive": "0 days"}
-        self.file["hash"] = "sha256:wrong"
+        self.policy(_week + _constraint + _cutoff)
+        self.record["digests"]["sha256"] = "b" * 64
         with self.assertRaisesRegex(ValueError, "unknown"):
-            _verify(self.lock, self.now, self.release, self.uv, pin)
+            _check(self.path, self.now, self.release, "transitive==1.0")
 
     def test_added_sdist_must_match(self):
-        self.package["sdist"] = dict(self.file, hash="sha256:wrong")
+        self.path.write_text(
+            _lock + f'sdist = {{ url = "{_url}.tar.gz", hash = "sha256:{_digest}" }}'
+        )
         with self.assertRaisesRegex(ValueError, "unknown"):
-            _verify(self.lock, self.now, self.release, self.uv)
+            _check(self.path, self.now, self.release)
 
     def test_unverifiable_files_fail_even_after_cooldown(self):
         later = self.now + dt.timedelta(days=8)
         for change in [
-            {"url": self.file["url"] + ".other"},
+            {"url": _url + ".other"},
             {"yanked": True},
             {"yanked": None},
             {"upload_time_iso_8601": "2020-01-01"},
             {"upload_time_iso_8601": "2099-01-01T00:00:00Z"},
         ]:
             with self.subTest(change=change), self.assertRaises(ValueError):
-                _verify(
-                    self.lock,
-                    later,
-                    lambda *_: {"urls": [self.record | change]},
-                    self.uv,
-                )
+                _check(self.path, later, lambda *_: {"urls": [self.record | change]})
 
     def test_missing_upload_time(self):
         del self.record["upload_time_iso_8601"]
         with self.assertRaises(KeyError):
-            _verify(self.lock, self.now, self.release, self.uv)
+            _check(self.path, self.now, self.release)
 
-    def test_unsupported_sources_never_trigger_a_request(self):
-        for source in [{"url": self.file["url"]}, {"registry": "https://example.org"}]:
-            self.package["source"] = source
-            with (
-                self.subTest(source=source),
-                self.assertRaisesRegex(ValueError, "PyPI"),
-            ):
-                _verify(self.lock, self.now, None, self.uv)
+    def test_invalid_late_package_prevents_all_requests(self):
+        def unexpected_request(name, version):
+            self.fail(f"Requested {name} {version} before validating the whole lock")
+
+        late = _package.replace("transitive", "late")
+        for invalid in [
+            late.replace("pypi.org", "example.org"),
+            late.replace("registry =", "url ="),
+            late.replace(_digest, "invalid"),
+            late.replace(_url, "https://example.org/file.whl"),
+        ]:
+            self.path.write_text(_lock + invalid)
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                _check(self.path, self.now, unexpected_request)
 
 
 if __name__ == "__main__":

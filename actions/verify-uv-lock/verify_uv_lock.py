@@ -8,16 +8,78 @@ import re
 import sys
 import tomllib
 import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
 
 
-def verify(lock, now, release, uv, approvals=""):
-    """Only an approved exact workspace constraint can relax a package cutoff."""
-    delay = _cooldown(uv.get("exclude-newer", ""))
-    exceptions = _exceptions(uv, approvals)
-    if lock["version"] != 1 or not lock["package"]:
-        raise ValueError("Expected a populated uv lockfile v1")
+@dataclass(frozen=True)
+class Policy:
+    delay: dt.timedelta
+    exceptions: frozenset[str]
+
+
+@dataclass(frozen=True)
+class Artifact:
+    url: str
+    sha256: str
+
+
+@dataclass(frozen=True)
+class Package:
+    name: str
+    version: str
+    files: tuple[Artifact, ...]
+
+
+def check(
+    path: pathlib.Path,
+    now: dt.datetime,
+    fetch: Callable[[str, str], dict],
+    approvals: str = "",
+) -> None:
+    if os.path.lexists(path.with_name("uv.toml")):
+        raise ValueError("uv.toml overrides the workspace policy")
+    policy = _policy(_read(path.with_name("pyproject.toml"))["tool"]["uv"], approvals)
+    packages = _packages(_read(path))
+
+    def latest_upload(package: Package) -> dt.datetime:
+        return _latest_upload(package, fetch(package.name, package.version))
+
+    verify(packages, policy, now, latest_upload)
+
+
+def verify(
+    packages: tuple[Package, ...],
+    policy: Policy,
+    now: dt.datetime,
+    latest_upload: Callable[[Package], dt.datetime],
+) -> None:
     latest = None
-    for package in lock["package"]:
+    for package in packages:
+        uploaded = latest_upload(package)
+        if uploaded > now:
+            raise ValueError(f"{package.name}: future upload time")
+        if f"{package.name}=={package.version}" in policy.exceptions:
+            continue
+        ready = uploaded + policy.delay
+        if ready > now and (latest is None or ready > latest[0]):
+            latest = ready, package.name, package.version
+    if latest:
+        ready, name, version = latest
+        raise ValueError(f"{name} {version}: recheck at {ready.isoformat()}")
+
+
+def _packages(lock: dict) -> tuple[Package, ...]:
+    entries = lock["package"]
+    if (
+        type(lock["version"]) is not int
+        or lock["version"] != 1
+        or not isinstance(entries, list)
+        or not entries
+    ):
+        raise ValueError("Expected a populated uv lockfile v1")
+    packages = []
+    for package in entries:
         source = package["source"]
         if source in ({"editable": "."}, {"virtual": "."}):
             if "wheels" in package or "sdist" in package:
@@ -30,39 +92,31 @@ def verify(lock, now, release, uv, approvals=""):
             r"[0-9][a-zA-Z0-9.!+_-]*", version
         ):
             raise ValueError("Invalid PyPI release identifier")
-        files = list(package.get("wheels", []))
+        wheels = package.get("wheels", [])
+        if not isinstance(wheels, list):
+            raise ValueError(f"{name}: expected a list of wheels")
+        files = [_artifact(file) for file in wheels]
         if "sdist" in package:
-            files.append(package["sdist"])
+            files.append(_artifact(package["sdist"]))
         if not files:
             raise ValueError(f"{name}: missing artifacts")
-        records = {
-            (item["url"], "sha256:" + item["digests"]["sha256"]): item
-            for item in release(name, version)["urls"]
-        }
-        for file in files:
-            record = records.get((file["url"], file["hash"]))
-            if not record or record["yanked"] is not False:
-                raise ValueError(f"{name} {version}: unknown or yanked file")
-            if not re.fullmatch(r"sha256:[0-9a-f]{64}", file["hash"]):
-                raise ValueError(f"{name}: invalid SHA256 digest")
-            if not file["url"].startswith("https://files.pythonhosted.org/"):
-                raise ValueError(f"{name}: invalid PyPI artifact URL")
-            uploaded = dt.datetime.fromisoformat(record["upload_time_iso_8601"])
-            if uploaded.tzinfo is None:
-                raise ValueError(f"{name}: missing upload timezone")
-            if uploaded > now:
-                raise ValueError(f"{name}: future upload time")
-            if exceptions.get(name) == version:
-                continue
-            ready = uploaded + delay
-            if ready > now and (latest is None or ready > latest[0]):
-                latest = ready, name, version
-    if latest:
-        ready, name, version = latest
-        raise ValueError(f"{name} {version}: recheck at {ready.isoformat()}")
+        packages.append(Package(name, version, tuple(files)))
+    return tuple(packages)
 
 
-def _cooldown(value):
+def _artifact(file: dict) -> Artifact:
+    url, digest = file["url"], file["hash"]
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        raise ValueError("Invalid SHA256 digest")
+    if not re.fullmatch(r"https://files\.pythonhosted\.org/\S+", url):
+        raise ValueError("Invalid PyPI artifact URL")
+    return Artifact(url, digest.removeprefix("sha256:"))
+
+
+def _policy(uv: dict, approvals: str) -> Policy:
+    if not isinstance(uv, dict):
+        raise ValueError("Expected a tool.uv table")
+    value = uv.get("exclude-newer", "")
     match = re.fullmatch(r"([0-9]+) (day|week)s?", value)
     if not match:
         raise ValueError("Set tool.uv.exclude-newer in whole days or weeks")
@@ -70,24 +124,48 @@ def _cooldown(value):
     delay = dt.timedelta(days=int(count) * (7 if unit == "week" else 1))
     if delay < dt.timedelta(days=3):
         raise ValueError("The workspace cooldown must be at least three days")
-    return delay
+    return Policy(delay, _exceptions(uv, approvals))
 
 
-def _exceptions(uv, approvals):
+def _exceptions(uv: dict, approvals: str) -> frozenset[str]:
     constraints = uv.get("constraint-dependencies", [])
-    if not isinstance(constraints, list):
+    if not isinstance(constraints, list) or not all(
+        isinstance(c, str) for c in constraints
+    ):
         raise ValueError("Expected a list of workspace constraints")
     approved = {line.strip() for line in approvals.splitlines()} & set(constraints)
-    exceptions = {}
-    for name, cutoff in uv.get("exclude-newer-package", {}).items():
+    cutoffs = uv.get("exclude-newer-package", {})
+    if not isinstance(cutoffs, dict):
+        raise ValueError("Expected a table of package cutoffs")
+    exceptions = set()
+    for name, cutoff in cutoffs.items():
         pins = [pin for pin in approved if pin.startswith(f"{name}==")]
         if cutoff != "0 days" or len(pins) != 1:
             raise ValueError(f"{name}: expected one approved workspace pin and 0 days")
         version = pins[0].split("==", 1)[1]
         if not re.fullmatch(r"[0-9][a-zA-Z0-9.!+_-]*", version):
             raise ValueError(f"{name}: expected an exact version")
-        exceptions[name] = version
-    return exceptions
+        exceptions.add(pins[0])
+    return frozenset(exceptions)
+
+
+def _latest_upload(package: Package, release: dict) -> dt.datetime:
+    records = {
+        Artifact(item["url"], item["digests"]["sha256"]): item
+        for item in release["urls"]
+    }
+    uploads = []
+    for file in package.files:
+        record = records.get(file)
+        if not record or record["yanked"] is not False:
+            raise ValueError(
+                f"{package.name} {package.version}: unknown or yanked file"
+            )
+        uploaded = dt.datetime.fromisoformat(record["upload_time_iso_8601"])
+        if uploaded.tzinfo is None:
+            raise ValueError(f"{package.name}: missing upload timezone")
+        uploads.append(uploaded)
+    return max(uploads)
 
 
 def _release(name, version):
@@ -107,16 +185,9 @@ def _read(path):
 if __name__ == "__main__":
     path = pathlib.Path(sys.argv[1])
     try:
-        if os.path.lexists(path.with_name("uv.toml")):
-            raise ValueError("uv.toml overrides the workspace policy")
-        uv = _read(path.with_name("pyproject.toml"))["tool"]["uv"]
-        verify(
-            _read(path),
-            dt.datetime.now(dt.UTC),
-            _release,
-            uv,
-            os.getenv("UV_APPROVED_PINS", ""),
+        check(
+            path, dt.datetime.now(dt.UTC), _release, os.getenv("UV_APPROVED_PINS", "")
         )
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, OverflowError) as error:
         sys.exit(f"Cannot verify uv.lock: {str(error)!r}")
     print("All locked PyPI artifacts satisfy the workspace cooldown policy")
