@@ -179,14 +179,38 @@ with tempfile.TemporaryDirectory() as temporary:
     sums.write_text(record + "\n")
     package = checksums / "package.nix"
     package.write_text(f'  vendorHash = "sha256-{digest}";\n')
+    nonce = base64.b64encode(b"the sample nonce").decode()
+    recipient = "age1" + ("qpzry9x8gf2tvdw0s3jn54khce6mua7l" * 2)[:58]
+    references = checksums / "references.txt"
+    references.write_text(
+        f"Sec-WebSocket-Key: {nonce}\n"
+        f"# public key: {recipient}\n"
+        'password = "/run/secrets/plan/database-password"\n'
+        'password = "${DATABASE_PASSWORD}"\n'
+    )
     clean = commit(checksums)
     scan(checksums, 0, "--mode", "changes", "--base", base, "--head", clean)
     scan(checksums, 0)  # Stored blobs have no path.
+    patch_line = f"+{record}\n"
+    (checksums / "update.patch").write_text(patch_line)
+    (checksums / "update.txt").write_text(patch_line)
+    secret_path = "/run/secrets/" + secret
+    references.write_text(
+        f"Sec-WebSocket-Key: {nonce[:-3]}A==\n"
+        f"# public key: {recipient[:-1]}b\n"
+        f'password = "{secret_path}"\n'
+    )
     sums.write_text(record[:-1] + "\n" + record + " " + secret + "\n")
     package.write_text(f'  vendorHash = "{secret}";\n')
     dirty = commit(checksums)
     hits = scan(checksums, 1, "--mode", "changes", "--base", clean, "--head", dirty)
-    assert {(f["path"], f["line"], f["rule"]) for f in hits["findings"]} >= {
+    detected = {(f["path"], f["line"], f["rule"]) for f in hits["findings"]}
+    assert not any(path == "update.patch" for path, _, _ in detected)
+    assert detected >= {
+        ("update.txt", 1, "generic-api-key"),
+        ("references.txt", 1, "generic-api-key"),
+        ("references.txt", 2, "generic-api-key"),
+        ("references.txt", 3, "github-pat"),
         ("go.sum", 1, "generic-api-key"),
         ("go.sum", 2, "github-pat"),
         ("package.nix", 1, "github-pat"),

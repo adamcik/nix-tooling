@@ -1,9 +1,20 @@
-# Pathless Git blobs qualify only for the self-contained Go checksum format.
 filter = '''
-finding["rule_id"] == "generic-api-key" && (
-  ((attributes["path"] ?? "") endsWith ".nix" &&
-    finding["line"] matches `^[ \t]*(?:vendorHash|cargoHash|npmDepsHash|hash|sha256)[ \t]*=[ \t]*"sha256-[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=";[ \t]*(?:\r?\n)?$`)
-  || finding["line"] matches `^[a-z0-9.-]+/[A-Za-z0-9._~/-]+ v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?(?:\+incompatible)?(?:/go\.mod)? h1:[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=(?:\r?\n)?$`
+let path = attributes["path"] ?? "";
+let line = finding["line"];
+let value = finding["secret"];
+let apiKey = finding["rule_id"] == "generic-api-key";
+// Only strip a unified diff marker when we know the file is a patch.
+let record = path endsWith ".patch" && line matches `^[+ -]` ? line[1:] : line;
+apiKey && (
+  (path endsWith ".nix" &&
+    line matches `^[ \t]*(?:vendorHash|cargoHash|npmDepsHash|hash|sha256)[ \t]*=[ \t]*"sha256-[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=";[ \t]*(?:\r?\n)?$`)
+  || record matches `^[a-z0-9.-]+/[A-Za-z0-9._~/-]+ v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?(?:\+incompatible)?(?:/go\.mod)? h1:[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=(?:\r?\n)?$`
+  || value matches `^age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}$`
+  || (value == "dGhlIHNhbXBsZSBub25jZQ==" && line contains "Sec-WebSocket-Key:")
+)
+|| (apiKey || finding["rule_id"] == "generic-password") && (
+  value matches `^/run/secrets/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*(?:/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*$`
+  || value matches `^\$\{[A-Z_][A-Z0-9_]*\}$`
 )
 '''
 
