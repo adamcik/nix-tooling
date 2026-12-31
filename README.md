@@ -243,11 +243,22 @@ coverage warnings, errors, and incomplete scans fail CI. Repository config, igno
 files, inherited scanner environment, and inline allow markers cannot silently suppress
 findings; this initial interface has no exception or baseline mechanism.
 
-The action caches only the scanner's runtime closure using GitHub Actions cache, keyed
-by its Nix output path. It never caches scanned repositories, reports, or the whole Nix
-store. Set `cache: 'false'` if the caller already provides a binary cache. Cache
-restoration follows GitHub's ref-scoped trust model; imported store paths come from that
-cache, not an arbitrary caller URL. A cold cache builds from pinned source.
+The action downloads signed builds from the public
+[`nix-tooling` Cachix cache](https://nix-tooling.cachix.org), using the pinned public
+key below. Missing builds are built from pinned source. Consumers need no publishing
+token. With a Nix daemon, the runner must be trusted to add this cache; `nix-setup` does
+this by default. Set `cache: 'false'` to leave cache configuration entirely to the
+caller.
+
+```text
+nix-tooling.cachix.org-1:q3dyJkdaJoBbqdEyBGjlRxSNPw51xiSM/28Q43fwK+8=
+```
+
+Only successful pushes to this repository's `main` branch publish the scanner runtime
+closure to Cachix. Publishing uses a cache-scoped write token in the repository's
+`CACHIX_AUTH_TOKEN` Actions secret; PR and consumer steps never receive it. Repository
+snapshots, checks, scan reports, and the whole Nix store are not published. Forks do not
+run the publisher. Changing the cache's signing key requires reviewing this pin.
 
 Bubblewrap requires unprivileged user namespaces. On restricted GitHub-hosted Linux
 runners, the action loads an AppArmor permission for the exact pinned bubblewrap

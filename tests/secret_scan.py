@@ -10,6 +10,7 @@ from pathlib import Path
 
 scanner = sys.argv[1]
 action = json.loads(Path(sys.argv[2]).read_text())
+workflow = json.loads(Path(sys.argv[3]).read_text())
 for step in action["runs"]["steps"]:
     if "run" in step:
         subprocess.run(
@@ -61,7 +62,7 @@ def scan(repository, expected, *args):
 
 def check_build_action(temporary):
     # Substitute only the Nix CLI so command ordering and cache scope can be
-    # exercised without rebuilding tools or contacting GitHub's cache service.
+    # exercised without rebuilding tools or contacting Cachix.
     directory = Path(temporary) / "action"
     directory.mkdir()
     binary = directory / "nix"
@@ -71,9 +72,11 @@ def check_build_action(temporary):
         "with open(os.environ['TEST_NIX_LOG'], 'a') as log:\n"
         "    log.write(json.dumps(sys.argv[1:]) + '\\n')\n"
         "if sys.argv[1] == 'build':\n"
+        "    if '--print-out-paths' in sys.argv:\n"
+        "        print(os.environ['TEST_OUTPUT_PATH'])\n"
         "    sys.exit(int(os.environ['TEST_BUILD_EXIT']))\n"
-        "if sys.argv[1:3] == ['copy', '--from']:\n"
-        "    sys.exit(int(os.environ['TEST_IMPORT_EXIT']))\n"
+        "if sys.argv[1] == 'run':\n"
+        "    sys.exit(int(os.environ['TEST_PUSH_EXIT']))\n"
     )
     binary.chmod(0o755)
     step = next(
@@ -83,33 +86,30 @@ def check_build_action(temporary):
     )
     log = directory / "commands.jsonl"
     build = ["build", "/action/../..#secret-scan", "--no-link"]
-    restore = [
-        "copy",
-        "--from",
-        "file:///cache",
-        "--no-check-sigs",
-        scanner.removesuffix("/bin/secret-scan"),
+    cache_args = [
+        "--option",
+        "extra-substituters",
+        "https://nix-tooling.cachix.org",
+        "--option",
+        "extra-trusted-public-keys",
+        "nix-tooling.cachix.org-1:q3dyJkdaJoBbqdEyBGjlRxSNPw51xiSM/28Q43fwK+8=",
     ]
-    save = ["copy", "--to", "file:///cache", scanner.removesuffix("/bin/secret-scan")]
     cases = [
-        ("true", "", 0, 0, [build, save]),
-        ("true", "true", 0, 0, [restore, build]),
-        ("true", "true", 0, 1, [restore, build]),
-        ("false", "", 0, 0, [build]),
-        ("true", "", 19, 0, [build]),
+        ("true", 0, [build + cache_args]),
+        ("false", 0, [build]),
+        ("true", 19, [build + cache_args]),
     ]
-    for enabled, hit, build_exit, import_exit, expected in cases:
+    env = os.environ | {
+        "PATH": str(directory) + os.pathsep + os.environ["PATH"],
+        "GITHUB_ACTION_PATH": "/action",
+        "TEST_NIX_LOG": str(log),
+        "TEST_OUTPUT_PATH": scanner.removesuffix("/bin/secret-scan"),
+    }
+    for enabled, build_exit, expected in cases:
         log.write_text("")
-        env = os.environ | {
-            "PATH": str(directory) + os.pathsep + os.environ["PATH"],
-            "SCANNER": scanner.removesuffix("/bin/secret-scan"),
-            "GITHUB_ACTION_PATH": "/action",
-            "CACHE_DIRECTORY": "/cache",
+        env |= {
             "CACHE_ENABLED": enabled,
-            "CACHE_HIT": hit,
-            "TEST_NIX_LOG": str(log),
             "TEST_BUILD_EXIT": str(build_exit),
-            "TEST_IMPORT_EXIT": str(import_exit),
         }
         result = subprocess.run(
             ["bash", "-euo", "pipefail", "-c", step["run"]],
@@ -118,6 +118,43 @@ def check_build_action(temporary):
             check=False,
         )
         assert result.returncode == build_exit
+        assert [json.loads(line) for line in log.read_text().splitlines()] == expected
+
+    publisher = workflow["jobs"]["nix"]["steps"][-1]
+    subprocess.run(
+        ["shellcheck", "--shell=bash", "-"], input=publisher["run"].encode(), check=True
+    )
+    publish_build = ["build", ".#secret-scan", "--no-link", "--print-out-paths"]
+    publish_push = [
+        "run",
+        "--inputs-from",
+        ".",
+        "nixpkgs#cachix",
+        "--",
+        "push",
+        "nix-tooling",
+        env["TEST_OUTPUT_PATH"],
+    ]
+    cases = [
+        ("", 0, 0, 1, []),
+        ("disposable-test-token", 0, 0, 0, [publish_build, publish_push]),
+        ("disposable-test-token", 19, 0, 19, [publish_build]),
+        ("disposable-test-token", 0, 23, 23, [publish_build, publish_push]),
+    ]
+    for token, build_exit, push_exit, status, expected in cases:
+        log.write_text("")
+        env |= {
+            "CACHIX_AUTH_TOKEN": token,
+            "TEST_BUILD_EXIT": str(build_exit),
+            "TEST_PUSH_EXIT": str(push_exit),
+        }
+        result = subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", publisher["run"]],
+            env=env,
+            capture_output=True,
+            check=False,
+        )
+        assert result.returncode == status
         assert [json.loads(line) for line in log.read_text().splitlines()] == expected
 
 

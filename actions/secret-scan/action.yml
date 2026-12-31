@@ -2,7 +2,7 @@ name: Scan repository secrets
 description: Offline, metadata-only Betterleaks scan. Requires Nix, unprivileged user namespaces and complete local Git history on x86_64 Linux. Findings, warnings and incomplete scans fail.
 inputs:
   cache:
-    description: Cache only the scanner runtime closure in GitHub Actions cache. Disable when the caller already provides a binary cache.
+    description: Download signed scanner builds from the public nix-tooling Cachix cache. No publishing credentials are needed. Set false to use only the caller's cache configuration.
     default: 'true'
   mode:
     description: changes scans commits reachable from head but not base; full scans all local history and stored blobs. No baselines or implicit exceptions.
@@ -27,46 +27,24 @@ runs:
           *) echo 'cache must be true or false' >&2; exit 2 ;;
         esac
         scanner=$(nix eval --raw "$GITHUB_ACTION_PATH/../..#packages.x86_64-linux.secret-scan.outPath")
-        key="nix-tooling-secret-scan-${scanner##*/}"
         bubblewrap=$(nix eval --raw "$GITHUB_ACTION_PATH/../..#packages.x86_64-linux.secret-scan.bubblewrap.outPath")
         {
           echo "path=$scanner"
-          echo "key=$key"
-          echo "cache-directory=$RUNNER_TEMP/$key"
           echo "bubblewrap=$bubblewrap/bin/bwrap"
         } >> "$GITHUB_OUTPUT"
-    - name: Restore scanner runtime closure
-      if: inputs.cache == 'true'
-      id: cache
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ steps.package.outputs.cache-directory }}
-        key: ${{ steps.package.outputs.key }}
     - name: Build pinned offline scanner
       shell: bash
       env:
-        SCANNER: ${{ steps.package.outputs.path }}
-        CACHE_DIRECTORY: ${{ steps.package.outputs.cache-directory }}
         CACHE_ENABLED: ${{ inputs.cache }}
-        CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
       run: |
-        if [[ "$CACHE_HIT" == true ]]; then
-          # GitHub's ref-scoped cache is the trust boundary for this unsigned local cache.
-          if ! nix copy --from "file://$CACHE_DIRECTORY" --no-check-sigs "$SCANNER"; then
-            echo '::warning::Scanner cache import failed; building from pinned source instead.'
-          fi
+        cache_args=()
+        if [[ "$CACHE_ENABLED" == true ]]; then
+          cache_args+=(
+            --option extra-substituters https://nix-tooling.cachix.org
+            --option extra-trusted-public-keys 'nix-tooling.cachix.org-1:q3dyJkdaJoBbqdEyBGjlRxSNPw51xiSM/28Q43fwK+8='
+          )
         fi
-        nix build "$GITHUB_ACTION_PATH/../..#secret-scan" --no-link
-        if [[ "$CACHE_ENABLED" == true && "$CACHE_HIT" != true ]]; then
-          # Never cache the whole store: it can contain scanned repository snapshots.
-          nix copy --to "file://$CACHE_DIRECTORY" "$SCANNER"
-        fi
-    - name: Save scanner runtime closure
-      if: inputs.cache == 'true' && steps.cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ steps.package.outputs.cache-directory }}
-        key: ${{ steps.package.outputs.key }}
+        nix build "$GITHUB_ACTION_PATH/../..#secret-scan" --no-link "${cache_args[@]}"
     - name: Permit the pinned bubblewrap to create user namespaces
       shell: bash
       env:

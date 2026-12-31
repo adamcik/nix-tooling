@@ -16,6 +16,7 @@ pkgs.runCommand "secret-scan-check"
     cp ${../actions/secret-scan/action.yml} action.yml
     action-validator action.yml
     yq -o=json action.yml > action.json
-    python3 ${./secret_scan.py} ${scanner}/bin/secret-scan action.json
+    yq -o=json ${../.github/workflows/ci.yml} > workflow.json
+    python3 ${./secret_scan.py} ${scanner}/bin/secret-scan action.json workflow.json
     touch "$out"
   ''
