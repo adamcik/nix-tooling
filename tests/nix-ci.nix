@@ -34,11 +34,21 @@ pkgs.runCommand "nix-ci-check"
     yq -o=json ${../.github/workflows/ci.yml} > workflow.json
 
     jq -e '
-      (.jobs.nix.steps | length) == 4 and
+      (.jobs.nix.steps | length) == 6 and
       .jobs.nix.steps[1].uses == "$/actions/verify-actions-lock" and
       .jobs.nix.steps[2].uses == "$/actions/nix-setup" and
-      .jobs.nix.steps[3].uses == "$/actions/nix-check" and
-      (.jobs.nix.steps | all(.if == null and .["continue-on-error"] == null)) and
+      .jobs.nix.steps[3].uses == "$/actions/secret-scan" and
+      .jobs.nix.steps[4].uses == "$/actions/nix-check" and
+      .jobs.nix.steps[0].with["fetch-depth"] == 0 and
+      .jobs.nix.steps[3].with.mode == "\u0024{{ github.event_name == \u0027pull_request\u0027 && \u0027changes\u0027 || \u0027full\u0027 }}" and
+      .jobs.nix.steps[3].with.base == "\u0024{{ github.event.pull_request.base.sha || \u0027\u0027 }}" and
+      .jobs.nix.steps[3].with.head == "\u0024{{ github.event.pull_request.head.sha || \u0027\u0027 }}" and
+      (.jobs.nix.steps[0:5] | all(.if == null)) and
+      (.jobs.nix.steps | all(.["continue-on-error"] == null)) and
+      .jobs.nix.steps[5].name == "Publish scanner runtime closure" and
+      .jobs.nix.steps[5].if == "github.event_name == \u0027push\u0027 && github.ref == \u0027refs/heads/main\u0027 && github.repository == \u0027adamcik/nix-tooling\u0027" and
+      (.jobs.nix.steps | map(select(.env.CACHIX_AUTH_TOKEN != null)) | length) == 1 and
+      .jobs.nix.steps[5].env.CACHIX_AUTH_TOKEN == "\u0024{{ secrets.CACHIX_AUTH_TOKEN }}" and
       .jobs.nix.steps[2].with["make-space"] == "\u0024{{ inputs.make-space || \u0027false\u0027 }}"
     ' workflow.json > /dev/null
 

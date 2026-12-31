@@ -1,0 +1,15 @@
+--- a/sources/gogit/content.go
++++ b/sources/gogit/content.go
+@@ -46 +46,5 @@
+-		return w.archive(ctx, c.To.Name, dst, attrs, yield)
++		// Git has no line diff for binary changes. Scan the new blob as well as archive entries.
++		if err := emit(dst, 1); err != nil {
++			return err
++		}
++		return w.archive(ctx, c.To.Name, dst, attrs, yield)
+--- a/config/betterleaks.toml
++++ b/config/betterleaks.toml
+@@ -21,2 +21,2 @@
+ prefilter = '''
+-matchesAny(attributes["path"], [
++attributes["resource"] != "git.patch_content" && matchesAny(attributes["path"], [

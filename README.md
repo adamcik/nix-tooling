@@ -213,6 +213,30 @@ rewrite checkout files before failing, so this is not a read-only check. Neither
 commits changes or updates dependency locks explicitly. Flake checking has no `--ci`
 mode; normal Nix parallelism settings apply without a forced `--max-jobs` limit.
 
+### Secret Scanning
+
+On x86_64 Linux, check out with `fetch-depth: 0` and `persist-credentials: false`. After
+`nix-setup`, pass both commit SHAs explicitly for pull requests:
+
+```yaml
+- uses: adamcik/nix-tooling/actions/secret-scan@COMMIT_SHA
+  with:
+    mode: changes
+    base: ${{ github.event.pull_request.base.sha }}
+    head: ${{ github.event.pull_request.head.sha }}
+```
+
+`changes` scans text additions, changed binary blobs, and commit messages in
+`base..head`, including merges. The default, `full`, takes no SHAs and scans all local
+history, stored blobs, notes, and tag messages. Neither mode scans untracked files.
+
+Betterleaks runs offline without credential validation or analysis. Findings, coverage
+warnings, and incomplete scans fail CI. Logs show status, path, line, and rule.
+
+The action uses signed builds from `nix-tooling.cachix.org` unless you set
+`cache: 'false'`. Bubblewrap requires user namespaces. On restricted GitHub-hosted
+runners, the action uses `sudo` to grant that permission to the pinned executable.
+
 ### Actions Dependency Lockfiles
 
 `actions/verify-actions-lock` installs the pinned gh-actions-lock release and runs
@@ -345,10 +369,10 @@ for upstream provenance verification in consumer CI. The `nix-ci` check validate
 check action schema, workflow step order, command order, and failure propagation with a
 fake `nix`.
 
-The GitHub CI workflow uses `$/` references to verify its Actions lockfile, set up Nix,
-and run checks at the workflow's commit. Its manual trigger can enable `make-space` to
-exercise cleanup on a disposable runner; normal push and pull-request runs leave cleanup
-disabled.
+CI uses `$/` actions at the workflow's commit. Pull requests scan changes; pushes and
+manual runs scan full history. After checks pass on `main` pushes, CI uses
+`CACHIX_AUTH_TOKEN` to publish only the scanner and its runtime dependencies. Only
+manual runs can enable `make-space`.
 
 This repository tests `x86_64-linux` only. Your repository chooses its own systems; the
 exported modules do not set them.
