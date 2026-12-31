@@ -213,6 +213,35 @@ rewrite checkout files before failing, so this is not a read-only check. Neither
 commits changes or updates dependency locks explicitly. Flake checking has no `--ci`
 mode; normal Nix parallelism settings apply without a forced `--max-jobs` limit.
 
+### Secret Scanning
+
+After `nix-setup`, use `actions/secret-scan` to run the pinned Betterleaks release on
+x86_64 Linux. Check out complete history with `fetch-depth: 0` and
+`persist-credentials: false`. The action builds its scanner from its own Nix flake; the
+caller does not need a flake input or formatting modules.
+
+```yaml
+- uses: adamcik/nix-tooling/actions/secret-scan@COMMIT_SHA
+  with:
+    mode: changes
+    base: ${{ github.event.pull_request.base.sha }}
+    head: ${{ github.event.pull_request.head.sha }}
+```
+
+Run that range only on pull requests. `changes` scans commits reachable from `head` but
+not `base`, including merge patches and commit messages. For a full scan, omit all
+inputs: it scans all locally available history, merge patches, commit and tag messages,
+notes, and stored blobs. It does not fetch refs, scan untracked working files, or
+recover objects absent from the checkout. Shallow and partial clones fail.
+
+Scanner execution blocks socket creation with Linux seccomp and explicitly disables
+credential validation and analysis. Build-time dependency downloads happen before that
+restriction. Output contains only scan status and finding path, line, and rule; raw
+reports and diagnostics are private temporary files, not uploaded artifacts. Findings,
+coverage warnings, errors, and incomplete scans fail CI. Repository config, ignore
+files, inherited scanner environment, and inline allow markers cannot silently suppress
+findings; this initial interface has no exception or baseline mechanism.
+
 ### Actions Dependency Lockfiles
 
 `actions/verify-actions-lock` installs the pinned gh-actions-lock release and runs
@@ -346,9 +375,12 @@ check action schema, workflow step order, command order, and failure propagation
 fake `nix`.
 
 The GitHub CI workflow uses `$/` references to verify its Actions lockfile, set up Nix,
-and run checks at the workflow's commit. Its manual trigger can enable `make-space` to
-exercise cleanup on a disposable runner; normal push and pull-request runs leave cleanup
-disabled.
+run checks, and scan secrets at the workflow's commit. Pull requests scan their commit
+range; pushes and manual runs scan all local history and stored blobs. The `secret-scan`
+check tests detection, metadata-only output, network denial, and failure handling using
+disposable credentials and repositories. The workflow's manual trigger can enable
+`make-space` to exercise cleanup on a disposable runner; normal push and pull-request
+runs leave cleanup disabled.
 
 This repository tests `x86_64-linux` only. Your repository chooses its own systems; the
 exported modules do not set them.

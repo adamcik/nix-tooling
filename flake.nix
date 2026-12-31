@@ -47,6 +47,15 @@
           };
         in
         {
+          packages.betterleaks = import ./packages/betterleaks.nix { inherit pkgs; };
+          packages.secret-scan = import ./packages/secret-scan.nix {
+            inherit pkgs;
+            betterleaks = config.packages.betterleaks;
+          };
+          checks.secret-scan = import ./tests/secret-scan.nix {
+            inherit pkgs;
+            scanner = config.packages.secret-scan;
+          };
           checks.modules-format = composed.checks.${system}.treefmt;
           checks.modules-rumdl = composed.checks.${system}.rumdl;
           checks.modules-ruff = composed.checks.${system}.ruff;

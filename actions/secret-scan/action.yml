@@ -1,0 +1,31 @@
+name: Scan repository secrets
+description: Offline, metadata-only Betterleaks scan. Requires Nix and a complete local Git history on x86_64 Linux. Findings, warnings and incomplete scans fail.
+inputs:
+  mode:
+    description: changes scans commits reachable from head but not base; full scans all local history and stored blobs. No baselines or implicit exceptions.
+    default: full
+  base:
+    description: Full base commit SHA (required for changes).
+    default: ''
+  head:
+    description: Full head commit SHA (required for changes).
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Build pinned offline scanner
+      shell: bash
+      run: |
+        scanner=$(nix build "$GITHUB_ACTION_PATH/../..#secret-scan" --no-link --print-out-paths)
+        echo "SECRET_SCAN=$scanner/bin/secret-scan" >> "$GITHUB_ENV"
+    - name: Scan without credential verification or network access
+      shell: bash
+      env:
+        SCAN_MODE: ${{ inputs.mode }}
+        SCAN_BASE: ${{ inputs.base }}
+        SCAN_HEAD: ${{ inputs.head }}
+      run: |
+        marker=$(cat /proc/sys/kernel/random/uuid)
+        echo "::stop-commands::$marker"
+        trap 'echo "::$marker::"' EXIT
+        "$SECRET_SCAN" --mode "$SCAN_MODE" --base "$SCAN_BASE" --head "$SCAN_HEAD" "$GITHUB_WORKSPACE"

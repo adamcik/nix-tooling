@@ -34,10 +34,15 @@ pkgs.runCommand "nix-ci-check"
     yq -o=json ${../.github/workflows/ci.yml} > workflow.json
 
     jq -e '
-      (.jobs.nix.steps | length) == 4 and
+      (.jobs.nix.steps | length) == 5 and
       .jobs.nix.steps[1].uses == "$/actions/verify-actions-lock" and
       .jobs.nix.steps[2].uses == "$/actions/nix-setup" and
       .jobs.nix.steps[3].uses == "$/actions/nix-check" and
+      .jobs.nix.steps[4].uses == "$/actions/secret-scan" and
+      .jobs.nix.steps[0].with["fetch-depth"] == 0 and
+      .jobs.nix.steps[4].with.mode == "\u0024{{ github.event_name == \u0027pull_request\u0027 && \u0027changes\u0027 || \u0027full\u0027 }}" and
+      .jobs.nix.steps[4].with.base == "\u0024{{ github.event.pull_request.base.sha || \u0027\u0027 }}" and
+      .jobs.nix.steps[4].with.head == "\u0024{{ github.event.pull_request.head.sha || \u0027\u0027 }}" and
       (.jobs.nix.steps | all(.if == null and .["continue-on-error"] == null)) and
       .jobs.nix.steps[2].with["make-space"] == "\u0024{{ inputs.make-space || \u0027false\u0027 }}"
     ' workflow.json > /dev/null
