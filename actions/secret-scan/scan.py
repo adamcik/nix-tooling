@@ -1,9 +1,6 @@
-#!@python@ -I
 """Fail-closed, offline Betterleaks adapter. Only projected metadata leaves this process."""
 
 import argparse
-import ctypes
-import errno
 import json
 import os
 import re
@@ -20,9 +17,6 @@ def main():
     parser.add_argument("--head", default="")
     parser.add_argument("repository", type=Path)
     args = parser.parse_args()
-    # seccomp is inherited across exec and does not depend on privileged network
-    # namespaces (which GitHub's Ubuntu runners restrict). Fail if unavailable.
-    _block_network()
     repository = args.repository.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="secret-scan-") as temporary:
         os.chmod(temporary, 0o700)
@@ -72,12 +66,13 @@ def main():
             selection = ["--include=merges,commit-messages,notes,tag-messages,objects"]
         report = Path(temporary) / "report.json"
         diagnostics = Path(temporary) / "diagnostics"
-        with diagnostics.open("wb") as errors:
+        with diagnostics.open("wb") as errors, report.open("wb") as output:
             result = subprocess.run(
                 [
+                    *_sandbox(repository),
                     "@betterleaks@",
                     "git",
-                    str(repository),
+                    "/repository",
                     *selection,
                     "--validate=false",
                     "--analyze=false",
@@ -87,11 +82,11 @@ def main():
                     "--no-color",
                     "--silent",
                     "--platform=none",
-                    "--output=" + str(report),
+                    "--output=-",
                 ],
                 env=env,
                 check=False,
-                stdout=subprocess.DEVNULL,
+                stdout=output,
                 stderr=errors,
             )
         data = json.loads(report.read_text())
@@ -136,33 +131,36 @@ def main():
         return (1 if findings else 0) if complete else 2
 
 
-def _block_network():
-    library = ctypes.CDLL("@seccomp@", use_errno=True)
-    library.seccomp_init.argtypes = [ctypes.c_uint32]
-    library.seccomp_init.restype = ctypes.c_void_p
-    library.seccomp_syscall_resolve_name.argtypes = [ctypes.c_char_p]
-    library.seccomp_rule_add.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_uint32,
-        ctypes.c_int,
-        ctypes.c_uint,
+def _sandbox(repository):
+    """Expose only immutable tools, the read-only target, and private scratch space."""
+    return [
+        "@bubblewrap@",
+        "--unshare-all",
+        "--die-with-parent",
+        "--new-session",
+        "--cap-drop",
+        "ALL",
+        "--ro-bind",
+        "/nix/store",
+        "/nix/store",
+        "--ro-bind",
+        str(repository),
+        "/repository",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--tmpfs",
+        "/tmp",
+        "--dir",
+        "/home",
+        "--setenv",
+        "HOME",
+        "/home",
+        "--chdir",
+        "/repository",
+        "--",
     ]
-    library.seccomp_load.argtypes = [ctypes.c_void_p]
-    library.seccomp_release.argtypes = [ctypes.c_void_p]
-    context = library.seccomp_init(0x7FFF0000)  # SCMP_ACT_ALLOW
-    if not context:
-        raise RuntimeError("seccomp unavailable")
-    try:
-        for name in (b"socket", b"socketpair"):
-            syscall = library.seccomp_syscall_resolve_name(name)
-            if syscall < 0 or library.seccomp_rule_add(
-                context, 0x00050000 | errno.EPERM, syscall, 0
-            ):
-                raise RuntimeError("seccomp rule failed")
-        if library.seccomp_load(context):
-            raise RuntimeError("seccomp load failed")
-    finally:
-        library.seccomp_release(context)
 
 
 if __name__ == "__main__":

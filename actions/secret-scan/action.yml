@@ -1,6 +1,9 @@
 name: Scan repository secrets
-description: Offline, metadata-only Betterleaks scan. Requires Nix and a complete local Git history on x86_64 Linux. Findings, warnings and incomplete scans fail.
+description: Offline, metadata-only Betterleaks scan. Requires Nix, unprivileged user namespaces and complete local Git history on x86_64 Linux. Findings, warnings and incomplete scans fail.
 inputs:
+  cache:
+    description: Cache only the scanner runtime closure in GitHub Actions cache. Disable when the caller already provides a binary cache.
+    default: 'true'
   mode:
     description: changes scans commits reachable from head but not base; full scans all local history and stored blobs. No baselines or implicit exceptions.
     default: full
@@ -13,14 +16,77 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Resolve pinned scanner
+      id: package
+      shell: bash
+      env:
+        CACHE_ENABLED: ${{ inputs.cache }}
+      run: |
+        case "$CACHE_ENABLED" in
+          true|false) ;;
+          *) echo 'cache must be true or false' >&2; exit 2 ;;
+        esac
+        scanner=$(nix eval --raw "$GITHUB_ACTION_PATH/../..#packages.x86_64-linux.secret-scan.outPath")
+        key="nix-tooling-secret-scan-${scanner##*/}"
+        bubblewrap=$(nix eval --raw "$GITHUB_ACTION_PATH/../..#packages.x86_64-linux.secret-scan.bubblewrap.outPath")
+        {
+          echo "path=$scanner"
+          echo "key=$key"
+          echo "cache-directory=$RUNNER_TEMP/$key"
+          echo "bubblewrap=$bubblewrap/bin/bwrap"
+        } >> "$GITHUB_OUTPUT"
+    - name: Restore scanner runtime closure
+      if: inputs.cache == 'true'
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.package.outputs.cache-directory }}
+        key: ${{ steps.package.outputs.key }}
     - name: Build pinned offline scanner
       shell: bash
+      env:
+        SCANNER: ${{ steps.package.outputs.path }}
+        CACHE_DIRECTORY: ${{ steps.package.outputs.cache-directory }}
+        CACHE_ENABLED: ${{ inputs.cache }}
+        CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
       run: |
-        scanner=$(nix build "$GITHUB_ACTION_PATH/../..#secret-scan" --no-link --print-out-paths)
-        echo "SECRET_SCAN=$scanner/bin/secret-scan" >> "$GITHUB_ENV"
+        if [[ "$CACHE_HIT" == true ]]; then
+          # GitHub's ref-scoped cache is the trust boundary for this unsigned local cache.
+          if ! nix copy --from "file://$CACHE_DIRECTORY" --no-check-sigs "$SCANNER"; then
+            echo '::warning::Scanner cache import failed; building from pinned source instead.'
+          fi
+        fi
+        nix build "$GITHUB_ACTION_PATH/../..#secret-scan" --no-link
+        if [[ "$CACHE_ENABLED" == true && "$CACHE_HIT" != true ]]; then
+          # Never cache the whole store: it can contain scanned repository snapshots.
+          nix copy --to "file://$CACHE_DIRECTORY" "$SCANNER"
+        fi
+    - name: Save scanner runtime closure
+      if: inputs.cache == 'true' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.package.outputs.cache-directory }}
+        key: ${{ steps.package.outputs.key }}
+    - name: Permit the pinned bubblewrap to create user namespaces
+      shell: bash
+      env:
+        BUBBLEWRAP: ${{ steps.package.outputs.bubblewrap }}
+      run: |
+        restriction=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+        if [[ -r "$restriction" && $(cat "$restriction") == 1 ]]; then
+          if [[ "$RUNNER_ENVIRONMENT" != github-hosted || "$RUNNER_OS" != Linux ]]; then
+            echo 'Restricted user namespaces need host configuration outside GitHub-hosted Linux.' >&2
+            exit 2
+          fi
+          # Grant userns only to this immutable executable; keep the global restriction.
+          profile="$RUNNER_TEMP/nix-tooling-bwrap.apparmor"
+          printf 'abi <abi/4.0>,\nprofile nix-tooling-bwrap "%s" flags=(unconfined) {\n  userns,\n}\n' "$BUBBLEWRAP" > "$profile"
+          sudo -n apparmor_parser --replace "$profile"
+        fi
     - name: Scan without credential verification or network access
       shell: bash
       env:
+        SCANNER: ${{ steps.package.outputs.path }}
         SCAN_MODE: ${{ inputs.mode }}
         SCAN_BASE: ${{ inputs.base }}
         SCAN_HEAD: ${{ inputs.head }}
@@ -28,4 +94,4 @@ runs:
         marker=$(cat /proc/sys/kernel/random/uuid)
         echo "::stop-commands::$marker"
         trap 'echo "::$marker::"' EXIT
-        "$SECRET_SCAN" --mode "$SCAN_MODE" --base "$SCAN_BASE" --head "$SCAN_HEAD" "$GITHUB_WORKSPACE"
+        "$SCANNER/bin/secret-scan" --mode "$SCAN_MODE" --base "$SCAN_BASE" --head "$SCAN_HEAD" "$GITHUB_WORKSPACE"

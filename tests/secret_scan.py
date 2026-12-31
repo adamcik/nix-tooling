@@ -2,12 +2,21 @@
 
 import json
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 scanner = sys.argv[1]
+action = json.loads(Path(sys.argv[2]).read_text())
+for step in action["runs"]["steps"]:
+    if "run" in step:
+        subprocess.run(
+            ["shellcheck", "--shell=bash", "-"],
+            input=step["run"].encode(),
+            check=True,
+        )
 
 
 def git(repository, *args):
@@ -50,7 +59,70 @@ def scan(repository, expected, *args):
     return data
 
 
+def check_build_action(temporary):
+    # Substitute only the Nix CLI so command ordering and cache scope can be
+    # exercised without rebuilding tools or contacting GitHub's cache service.
+    directory = Path(temporary) / "action"
+    directory.mkdir()
+    binary = directory / "nix"
+    binary.write_text(
+        "#!" + sys.executable + "\n"
+        "import json, os, sys\n"
+        "with open(os.environ['TEST_NIX_LOG'], 'a') as log:\n"
+        "    log.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        "if sys.argv[1] == 'build':\n"
+        "    sys.exit(int(os.environ['TEST_BUILD_EXIT']))\n"
+        "if sys.argv[1:3] == ['copy', '--from']:\n"
+        "    sys.exit(int(os.environ['TEST_IMPORT_EXIT']))\n"
+    )
+    binary.chmod(0o755)
+    step = next(
+        s
+        for s in action["runs"]["steps"]
+        if s["name"] == "Build pinned offline scanner"
+    )
+    log = directory / "commands.jsonl"
+    build = ["build", "/action/../..#secret-scan", "--no-link"]
+    restore = [
+        "copy",
+        "--from",
+        "file:///cache",
+        "--no-check-sigs",
+        scanner.removesuffix("/bin/secret-scan"),
+    ]
+    save = ["copy", "--to", "file:///cache", scanner.removesuffix("/bin/secret-scan")]
+    cases = [
+        ("true", "", 0, 0, [build, save]),
+        ("true", "true", 0, 0, [restore, build]),
+        ("true", "true", 0, 1, [restore, build]),
+        ("false", "", 0, 0, [build]),
+        ("true", "", 19, 0, [build]),
+    ]
+    for enabled, hit, build_exit, import_exit, expected in cases:
+        log.write_text("")
+        env = os.environ | {
+            "PATH": str(directory) + os.pathsep + os.environ["PATH"],
+            "SCANNER": scanner.removesuffix("/bin/secret-scan"),
+            "GITHUB_ACTION_PATH": "/action",
+            "CACHE_DIRECTORY": "/cache",
+            "CACHE_ENABLED": enabled,
+            "CACHE_HIT": hit,
+            "TEST_NIX_LOG": str(log),
+            "TEST_BUILD_EXIT": str(build_exit),
+            "TEST_IMPORT_EXIT": str(import_exit),
+        }
+        result = subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", step["run"]],
+            env=env,
+            capture_output=True,
+            check=False,
+        )
+        assert result.returncode == build_exit
+        assert [json.loads(line) for line in log.read_text().splitlines()] == expected
+
+
 with tempfile.TemporaryDirectory() as temporary:
+    check_build_action(temporary)
     repository = Path(temporary) / "repository"
     repository.mkdir()
     git(repository, "init", "-q")
@@ -107,24 +179,40 @@ with tempfile.TemporaryDirectory() as temporary:
     (repository / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
     assert scan(repository, 2)["status"] == "incomplete"
 
-# Verify the actual installed filter, independently of provider defaults.
-code = """
-import errno, runpy, socket, subprocess, sys
-module = runpy.run_path(sys.argv[1], run_name='network_test')
-module['_block_network']()
+    # Verify the installed sandbox policy independently of provider defaults.
+    module = runpy.run_path(scanner, run_name="sandbox_test")
+    network_namespace = os.readlink("/proc/self/ns/net")
+    code = """
+import errno, os, pathlib, socket, sys
+assert os.readlink('/proc/self/ns/net') != sys.argv[1]
+assert not any(line.split()[1] == '00000000'
+               for line in pathlib.Path('/proc/net/route').read_text().splitlines()[1:])
+with socket.socket() as connection:
+    assert connection.connect_ex(('192.0.2.1', 9)) == errno.ENETUNREACH
 try:
-    socket.socket()
+    pathlib.Path('/repository/clean').write_text('must not write')
 except OSError as error:
-    assert error.errno == errno.EPERM
+    assert error.errno == errno.EROFS
 else:
-    raise AssertionError('network socket was allowed')
-result = subprocess.run(
-    [sys.executable, '-c', 'import socket; socket.socket()'],
-    capture_output=True, check=False,
-)
-assert result.returncode != 0 and b'Operation not permitted' in result.stderr
+    raise AssertionError('repository was writable')
+pathlib.Path('/tmp/private').write_text('scratch works')
+assert not pathlib.Path(sys.argv[2]).exists()
 """
-subprocess.run([sys.executable, "-c", code, scanner], check=True)
+    outside = Path(temporary) / "not-mounted"
+    outside.write_text("host file must not be visible")
+    subprocess.run(
+        [
+            *module["_sandbox"](repository),
+            sys.executable,
+            "-I",
+            "-c",
+            code,
+            network_namespace,
+            str(outside),
+        ],
+        env={},
+        check=True,
+    )
 print(
-    "Pinned Betterleaks detection, history, failures, redaction and network denial passed"
+    "Pinned Betterleaks detection, history, failures, redaction and sandbox isolation passed"
 )

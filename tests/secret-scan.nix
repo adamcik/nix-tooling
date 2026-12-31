@@ -15,8 +15,7 @@ pkgs.runCommand "secret-scan-check"
     mkdir -p "$HOME"
     cp ${../actions/secret-scan/action.yml} action.yml
     action-validator action.yml
-    yq -r '.runs.steps[].run' ${../actions/secret-scan/action.yml} > action.sh
-    shellcheck --shell=bash action.sh
-    python3 ${./secret_scan.py} ${scanner}/bin/secret-scan
+    yq -o=json action.yml > action.json
+    python3 ${./secret_scan.py} ${scanner}/bin/secret-scan action.json
     touch "$out"
   ''

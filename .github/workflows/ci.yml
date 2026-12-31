@@ -27,9 +27,9 @@ jobs:
       - uses: $/actions/nix-setup
         with:
           make-space: ${{ inputs.make-space || 'false' }}
-      - uses: $/actions/nix-check
       - uses: $/actions/secret-scan
         with:
           mode: ${{ github.event_name == 'pull_request' && 'changes' || 'full' }}
           base: ${{ github.event.pull_request.base.sha || '' }}
           head: ${{ github.event.pull_request.head.sha || '' }}
+      - uses: $/actions/nix-check

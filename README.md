@@ -215,8 +215,8 @@ mode; normal Nix parallelism settings apply without a forced `--max-jobs` limit.
 
 ### Secret Scanning
 
-After `nix-setup`, use `actions/secret-scan` to run the pinned Betterleaks release on
-x86_64 Linux. Check out complete history with `fetch-depth: 0` and
+After `nix-setup`, use `actions/secret-scan` to run the source-built, pinned Betterleaks
+release on x86_64 Linux. Check out complete history with `fetch-depth: 0` and
 `persist-credentials: false`. The action builds its scanner from its own Nix flake; the
 caller does not need a flake input or formatting modules.
 
@@ -234,13 +234,27 @@ inputs: it scans all locally available history, merge patches, commit and tag me
 notes, and stored blobs. It does not fetch refs, scan untracked working files, or
 recover objects absent from the checkout. Shallow and partial clones fail.
 
-Scanner execution blocks socket creation with Linux seccomp and explicitly disables
+Scanner execution uses bubblewrap with an isolated network namespace, read-only
+repository and Nix-store mounts, and private temporary storage. It explicitly disables
 credential validation and analysis. Build-time dependency downloads happen before that
 restriction. Output contains only scan status and finding path, line, and rule; raw
 reports and diagnostics are private temporary files, not uploaded artifacts. Findings,
 coverage warnings, errors, and incomplete scans fail CI. Repository config, ignore
 files, inherited scanner environment, and inline allow markers cannot silently suppress
 findings; this initial interface has no exception or baseline mechanism.
+
+The action caches only the scanner's runtime closure using GitHub Actions cache, keyed
+by its Nix output path. It never caches scanned repositories, reports, or the whole Nix
+store. Set `cache: 'false'` if the caller already provides a binary cache. Cache
+restoration follows GitHub's ref-scoped trust model; imported store paths come from that
+cache, not an arbitrary caller URL. A cold cache builds from pinned source.
+
+Bubblewrap requires unprivileged user namespaces. On restricted GitHub-hosted Linux
+runners, the action loads an AppArmor permission for the exact pinned bubblewrap
+executable using passwordless sudo; it does not disable the restriction globally. Other
+hosts must provide the required namespace permission themselves. Isolation failures fail
+the scan without an unsandboxed fallback. Run this action before `nix-check` when the
+repository's flake checks also exercise the sandbox.
 
 ### Actions Dependency Lockfiles
 
@@ -377,10 +391,10 @@ fake `nix`.
 The GitHub CI workflow uses `$/` references to verify its Actions lockfile, set up Nix,
 run checks, and scan secrets at the workflow's commit. Pull requests scan their commit
 range; pushes and manual runs scan all local history and stored blobs. The `secret-scan`
-check tests detection, metadata-only output, network denial, and failure handling using
-disposable credentials and repositories. The workflow's manual trigger can enable
-`make-space` to exercise cleanup on a disposable runner; normal push and pull-request
-runs leave cleanup disabled.
+check tests detection, metadata-only output, network and filesystem isolation, and
+failure handling using disposable credentials and repositories. The workflow's manual
+trigger can enable `make-space` to exercise cleanup on a disposable runner; normal push
+and pull-request runs leave cleanup disabled.
 
 This repository tests `x86_64-linux` only. Your repository chooses its own systems; the
 exported modules do not set them.
