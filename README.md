@@ -215,10 +215,8 @@ mode; normal Nix parallelism settings apply without a forced `--max-jobs` limit.
 
 ### Secret Scanning
 
-After `nix-setup`, use `actions/secret-scan` to run the source-built, pinned Betterleaks
-release on x86_64 Linux. Check out complete history with `fetch-depth: 0` and
-`persist-credentials: false`. The action builds its scanner from its own Nix flake; the
-caller does not need a flake input or formatting modules.
+On x86_64 Linux, check out with `fetch-depth: 0` and `persist-credentials: false`. After
+`nix-setup`, pass both commit SHAs explicitly for pull requests:
 
 ```yaml
 - uses: adamcik/nix-tooling/actions/secret-scan@COMMIT_SHA
@@ -228,44 +226,16 @@ caller does not need a flake input or formatting modules.
     head: ${{ github.event.pull_request.head.sha }}
 ```
 
-Run that range only on pull requests. `changes` scans commits reachable from `head` but
-not `base`, including merge patches and commit messages. For a full scan, omit all
-inputs: it scans all locally available history, merge patches, commit and tag messages,
-notes, and stored blobs. It does not fetch refs, scan untracked working files, or
-recover objects absent from the checkout. Shallow and partial clones fail.
+`changes` scans text additions and commit messages in `base..head`, including merges. It
+skips binary diffs. The default, `full`, takes no SHAs and scans all local history,
+stored blobs, notes, and tag messages. Neither mode scans untracked files.
 
-Scanner execution uses bubblewrap with an isolated network namespace, read-only
-repository and Nix-store mounts, and private temporary storage. It explicitly disables
-credential validation and analysis. Build-time dependency downloads happen before that
-restriction. Output contains only scan status and finding path, line, and rule; raw
-reports and diagnostics are private temporary files, not uploaded artifacts. Findings,
-coverage warnings, errors, and incomplete scans fail CI. Repository config, ignore
-files, inherited scanner environment, and inline allow markers cannot silently suppress
-findings; this initial interface has no exception or baseline mechanism.
+Betterleaks runs offline without credential validation or analysis. Findings, coverage
+warnings, and incomplete scans fail CI. Logs show status, path, line, and rule.
 
-The action downloads signed builds from the public
-[`nix-tooling` Cachix cache](https://nix-tooling.cachix.org), using the pinned public
-key below. Missing builds are built from pinned source. Consumers need no publishing
-token. With a Nix daemon, the runner must be trusted to add this cache; `nix-setup` does
-this by default. Set `cache: 'false'` to leave cache configuration entirely to the
-caller.
-
-```text
-nix-tooling.cachix.org-1:q3dyJkdaJoBbqdEyBGjlRxSNPw51xiSM/28Q43fwK+8=
-```
-
-Only successful pushes to this repository's `main` branch publish the scanner runtime
-closure to Cachix. Publishing uses a cache-scoped write token in the repository's
-`CACHIX_AUTH_TOKEN` Actions secret; PR and consumer steps never receive it. Repository
-snapshots, checks, scan reports, and the whole Nix store are not published. Forks do not
-run the publisher. Changing the cache's signing key requires reviewing this pin.
-
-Bubblewrap requires unprivileged user namespaces. On restricted GitHub-hosted Linux
-runners, the action loads an AppArmor permission for the exact pinned bubblewrap
-executable using passwordless sudo; it does not disable the restriction globally. Other
-hosts must provide the required namespace permission themselves. Isolation failures fail
-the scan without an unsandboxed fallback. Run this action before `nix-check` when the
-repository's flake checks also exercise the sandbox.
+The action uses signed builds from `nix-tooling.cachix.org` unless you set
+`cache: 'false'`. Bubblewrap requires user namespaces. On restricted GitHub-hosted
+runners, the action uses `sudo` to grant that permission to the pinned executable.
 
 ### Actions Dependency Lockfiles
 
@@ -399,13 +369,10 @@ for upstream provenance verification in consumer CI. The `nix-ci` check validate
 check action schema, workflow step order, command order, and failure propagation with a
 fake `nix`.
 
-The GitHub CI workflow uses `$/` references to verify its Actions lockfile, set up Nix,
-run checks, and scan secrets at the workflow's commit. Pull requests scan their commit
-range; pushes and manual runs scan all local history and stored blobs. The `secret-scan`
-check tests detection, metadata-only output, network and filesystem isolation, and
-failure handling using disposable credentials and repositories. The workflow's manual
-trigger can enable `make-space` to exercise cleanup on a disposable runner; normal push
-and pull-request runs leave cleanup disabled.
+CI uses `$/` actions at the workflow's commit. Pull requests scan changes; pushes and
+manual runs scan full history. After checks pass on `main` pushes, CI uses
+`CACHIX_AUTH_TOKEN` to publish only the scanner and its runtime dependencies. Only
+manual runs can enable `make-space`.
 
 This repository tests `x86_64-linux` only. Your repository chooses its own systems; the
 exported modules do not set them.

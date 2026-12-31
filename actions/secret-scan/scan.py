@@ -40,14 +40,14 @@ def main():
 
         if git("rev-parse", "--is-shallow-repository") != "false":
             raise ValueError("shallow repository")
-        # A partial clone can silently fetch missing objects. No such fetch is
-        # permitted, and a full local object inventory is required instead.
-        configuration = git("config", "--local", "--list").lower()
-        if (
-            "promisor=true" in configuration
-            or "extensions.partialclone=" in configuration
-        ):
-            raise ValueError("partial repository")
+        # Git accepts several spellings of true, including a bare promisor key.
+        for key in git("config", "--local", "--name-only", "--list").splitlines():
+            if key == "extensions.partialclone" or (
+                key.startswith("remote.")
+                and key.endswith(".promisor")
+                and git("config", "--local", "--bool", "--get", key) == "true"
+            ):
+                raise ValueError("partial repository")
         selection = []
         if args.mode == "changes":
             if not all(

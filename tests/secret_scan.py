@@ -201,19 +201,22 @@ with tempfile.TemporaryDirectory() as temporary:
     (repository / ".git" / "shallow").write_text(base + "\n")
     assert scan(repository, 2)["status"] == "incomplete"
     (repository / ".git" / "shallow").unlink()
-    git(repository, "config", "remote.origin.promisor", "true")
-    assert scan(repository, 2)["status"] == "incomplete"
+    for value in ("true", "yes", "on", "1"):
+        git(repository, "config", "remote.origin.promisor", value)
+        assert scan(repository, 2)["status"] == "incomplete"
     git(repository, "config", "--unset", "remote.origin.promisor")
+    # Corrupt a separate copy so no coverage warning can mask the missing blob.
+    broken = Path(temporary) / "broken"
+    git(repository, "clone", "--no-hardlinks", ".", str(broken))
+    scan(broken, 1)
+    blob = git(broken, "rev-parse", head + ":credential.txt")
+    (broken / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+    assert scan(broken, 2)["status"] == "incomplete"
     # Betterleaks treats oversized blobs as warnings, not incomplete scans.
     # The adapter must promote that coverage gap to a failure.
     with (repository / "large.txt").open("wb") as stream:
         stream.truncate(65 * 1024 * 1024)
     commit(repository)
-    assert scan(repository, 2)["status"] == "incomplete"
-    # An actually missing object is an upstream incomplete scan, not just a
-    # preflight rejection or a recoverable warning.
-    blob = git(repository, "rev-parse", head + ":credential.txt")
-    (repository / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
     assert scan(repository, 2)["status"] == "incomplete"
 
     # Verify the installed sandbox policy independently of provider defaults.
