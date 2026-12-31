@@ -226,9 +226,9 @@ On x86_64 Linux, check out with `fetch-depth: 0` and `persist-credentials: false
     head: ${{ github.event.pull_request.head.sha }}
 ```
 
-`changes` scans text additions and commit messages in `base..head`, including merges. It
-skips binary diffs. The default, `full`, takes no SHAs and scans all local history,
-stored blobs, notes, and tag messages. Neither mode scans untracked files.
+`changes` scans text additions, changed binary blobs, and commit messages in
+`base..head`, including merges. The default, `full`, takes no SHAs and scans all local
+history, stored blobs, notes, and tag messages. Neither mode scans untracked files.
 
 Betterleaks runs offline without credential validation or analysis. Findings, coverage
 warnings, and incomplete scans fail CI. Logs show status, path, line, and rule.

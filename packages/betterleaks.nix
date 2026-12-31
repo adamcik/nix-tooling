@@ -9,6 +9,8 @@ pkgs.buildGoModule (finalAttrs: {
     hash = "sha256-1Y9xWnatnJkayvBwbI9VZcqu8JSJ7GUFty5rz314jYo=";
   };
   vendorHash = "sha256-lpno7O9u27gSlCNjkEmPTXsqDKI8Q0/XdFmI0JAk/Ss=";
+  # Upstream skips binary patches and filters paths before reading their content.
+  patches = [ ./betterleaks-git.patch ];
   subPackages = [ "." ];
   env.CGO_ENABLED = 0;
   ldflags = [

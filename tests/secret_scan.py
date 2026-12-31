@@ -51,7 +51,7 @@ def scan(repository, expected, *args):
     )
     assert result.returncode == expected, (result.returncode, expected)
     assert not result.stderr
-    assert secret.encode() not in result.stdout
+    assert all(value.encode() not in result.stdout for value in (secret, second))
     assert b"SENSITIVE_CONTEXT" not in result.stdout
     data = json.loads(result.stdout)
     assert set(data) == {"status", "findings"}
@@ -167,6 +167,7 @@ with tempfile.TemporaryDirectory() as temporary:
     base = commit(repository)
     # Construct rather than commit a credential-shaped string to this project.
     secret = "ghp_" + "aB3dE5fG7hI9jK1mN3pQ5rS7tU9vW1xY3zA5"
+    second = "ghp_" + secret[4:][::-1]
     assert scan(repository, 0)["status"] == "complete"
     (repository / "credential.txt").write_text(
         "SENSITIVE_CONTEXT " + secret + " # betterleaks:allow gitleaks:allow\n"
@@ -181,6 +182,29 @@ with tempfile.TemporaryDirectory() as temporary:
         f == {"path": "credential.txt", "line": 1, "rule": "github-pat"}
         for f in data["findings"]
     )
+    # A different finding's filename must not repeat the first credential.
+    nested = Path(temporary) / "changes"
+    git(repository, "clone", "--no-hardlinks", ".", str(nested))
+    (nested / (secret + ".txt")).write_text(second + "\n")
+    changed = commit(nested)
+    for args in ((), ("--mode", "changes", "--base", base, "--head", changed)):
+        findings = scan(nested, 1, *args)["findings"]
+        assert any(f["path"] == "REDACTED" for f in findings)
+        assert any(f["path"] == "credential.txt" for f in findings)
+
+    # Prior findings must not mask the result of a binary-only change.
+    for name in ("binary.dat", "image.png"):
+        binary = nested / name
+        binary.write_bytes(b"\x00\n" + second.encode() + b"\n")
+        added = commit(nested)
+        binary.write_bytes(b"\x00\nclean\n")
+        cleaned = commit(nested)
+        findings = scan(
+            nested, 1, "--mode", "changes", "--base", changed, "--head", cleaned
+        )["findings"]
+        assert any(f["path"] == name and f["rule"] == "github-pat" for f in findings)
+        scan(nested, 0, "--mode", "changes", "--base", added, "--head", cleaned)
+        changed = cleaned
     # Inherited settings cannot enable analysis, change rules, or hide findings.
     os.environ.update(
         BETTERLEAKS_ANALYZE="true",

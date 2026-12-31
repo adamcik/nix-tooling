@@ -64,9 +64,10 @@ def main():
             if args.base or args.head:
                 raise ValueError("range not valid for full scan")
             selection = ["--include=merges,commit-messages,notes,tag-messages,objects"]
-        report = Path(temporary) / "report.json"
+        # Upstream redacts each finding independently. Keep the JSON in a private
+        # pipe so we can screen paths against matches from *other* findings too.
         diagnostics = Path(temporary) / "diagnostics"
-        with diagnostics.open("wb") as errors, report.open("wb") as output:
+        with diagnostics.open("wb") as errors:
             result = subprocess.run(
                 [
                     *_sandbox(repository),
@@ -76,7 +77,6 @@ def main():
                     *selection,
                     "--validate=false",
                     "--analyze=false",
-                    "--redact=100",
                     "--no-allow-signatures",
                     "--log-level=warn",
                     "--no-color",
@@ -86,10 +86,10 @@ def main():
                 ],
                 env=env,
                 check=False,
-                stdout=output,
+                stdout=subprocess.PIPE,
                 stderr=errors,
             )
-        data = json.loads(report.read_text())
+        data = json.loads(result.stdout)
         scan = data["scan"]
         findings = data["findings"]
         # v2.0.3 logs its findings count at warning level. This exact summary
@@ -109,16 +109,8 @@ def main():
             and result.returncode == (1 if findings else 0)
             and not unexpected_diagnostics
         )
-        # Never forward scanner diagnostics, descriptions, matches, context,
-        # attributes, fingerprints or exception text, even on malformed reports.
-        metadata = [
-            {
-                "path": item.get("location", {}).get("path", ""),
-                "line": item.get("location", {}).get("start_line", 0),
-                "rule": item["rule_id"],
-            }
-            for item in findings
-        ]
+        # Incomplete reports cannot establish the full set of sensitive values.
+        metadata = _metadata(findings) if complete else []
         print(
             json.dumps(
                 {
@@ -129,6 +121,31 @@ def main():
             )
         )
         return (1 if findings else 0) if complete else 2
+
+
+def _metadata(findings):
+    values = set()
+    for item in findings:
+        values.add(item["match"]["value"])
+        for group in item.get("component_sets", []):
+            values.update(part["match"]["value"] for part in group["components"])
+    values.discard("")
+
+    paths = {}
+    metadata = []
+    for item in findings:
+        location = item.get("location", {})
+        path = location.get("path", "")
+        if path not in paths:
+            paths[path] = "REDACTED" if any(v in path for v in values) else path
+        metadata.append(
+            {
+                "path": paths[path],
+                "line": location.get("start_line", 0),
+                "rule": item["rule_id"],
+            }
+        )
+    return metadata
 
 
 def _sandbox(repository):
