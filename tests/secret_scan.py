@@ -1,5 +1,7 @@
 """Exercise the pinned executable with disposable, never-valid credentials."""
 
+import base64
+import hashlib
 import json
 import os
 import runpy
@@ -169,6 +171,26 @@ with tempfile.TemporaryDirectory() as temporary:
     secret = "ghp_" + "aB3dE5fG7hI9jK1mN3pQ5rS7tU9vW1xY3zA5"
     second = "ghp_" + secret[4:][::-1]
     assert scan(repository, 0)["status"] == "complete"
+    checksums = Path(temporary) / "checksums"
+    git(repository, "clone", "--no-hardlinks", ".", str(checksums))
+    digest = base64.b64encode(hashlib.sha256(b"0").digest()).decode()
+    sums = checksums / "go.sum"
+    record = f"example.org/key v1.2.3 h1:{digest}"
+    sums.write_text(record + "\n")
+    package = checksums / "package.nix"
+    package.write_text(f'  vendorHash = "sha256-{digest}";\n')
+    clean = commit(checksums)
+    scan(checksums, 0, "--mode", "changes", "--base", base, "--head", clean)
+    scan(checksums, 0)  # Stored blobs have no path.
+    sums.write_text(record[:-1] + "\n" + record + " " + secret + "\n")
+    package.write_text(f'  vendorHash = "{secret}";\n')
+    dirty = commit(checksums)
+    hits = scan(checksums, 1, "--mode", "changes", "--base", clean, "--head", dirty)
+    assert {(f["path"], f["line"], f["rule"]) for f in hits["findings"]} >= {
+        ("go.sum", 1, "generic-api-key"),
+        ("go.sum", 2, "github-pat"),
+        ("package.nix", 1, "github-pat"),
+    }
     (repository / "credential.txt").write_text(
         "SENSITIVE_CONTEXT " + secret + " # betterleaks:allow gitleaks:allow\n"
     )
