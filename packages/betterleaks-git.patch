@@ -13,9 +13,3 @@
  prefilter = '''
 -matchesAny(attributes["path"], [
 +attributes["resource"] != "git.patch_content" && matchesAny(attributes["path"], [
-@@ -4613,2 +4613,5 @@
- || matchesAny(finding["line"], [
-+  // Git blob scans lack filenames. Match complete checksum records, not arbitrary base64.
-+  `^[ \t]*(?:vendorHash|cargoHash|npmDepsHash|hash|sha256)[ \t]*=[ \t]*"sha256-[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=";[ \t]*(?:\r?\n)?$`,
-+  `^[a-z0-9.-]+/[A-Za-z0-9._~/-]+ v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?(?:\+incompatible)?(?:/go\.mod)? h1:[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=(?:\r?\n)?$`,
-   `--mount=type=secret,`,
