@@ -1,9 +1,10 @@
-# Stored Git blobs have no filename. Match complete checksum records only.
+# Pathless Git blobs qualify only for the self-contained Go checksum format.
 filter = '''
-finding["rule_id"] == "generic-api-key" && matchesAny(finding["line"], [
-  `^[ \t]*(?:vendorHash|cargoHash|npmDepsHash|hash|sha256)[ \t]*=[ \t]*"sha256-[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=";[ \t]*(?:\r?\n)?$`,
-  `^[a-z0-9.-]+/[A-Za-z0-9._~/-]+ v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?(?:\+incompatible)?(?:/go\.mod)? h1:[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=(?:\r?\n)?$`
-])
+finding["rule_id"] == "generic-api-key" && (
+  ((attributes["path"] ?? "") endsWith ".nix" &&
+    finding["line"] matches `^[ \t]*(?:vendorHash|cargoHash|npmDepsHash|hash|sha256)[ \t]*=[ \t]*"sha256-[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=";[ \t]*(?:\r?\n)?$`)
+  || finding["line"] matches `^[a-z0-9.-]+/[A-Za-z0-9._~/-]+ v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?(?:\+incompatible)?(?:/go\.mod)? h1:[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=(?:\r?\n)?$`
+)
 '''
 
 [extend]
