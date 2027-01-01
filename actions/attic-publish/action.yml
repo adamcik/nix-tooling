@@ -24,7 +24,9 @@ inputs:
     description: Target cache name.
     required: true
   paths:
-    description: Explicit store outputs, one per line from nix build --print-out-paths (no closure).
+    description: >-
+      Store outputs, one per line from nix build --print-out-paths. Attic also
+      pushes their runtime dependencies, subject to the upstream cache filter.
     required: true
 
 runs:
@@ -48,7 +50,7 @@ runs:
         audience: ${{ inputs.audience }}
         tags: ${{ inputs.tag }}
 
-    - name: Push selected outputs
+    - name: Push selected outputs and their dependencies
       shell: bash
       env:
         ENDPOINT: ${{ inputs.endpoint }}
@@ -60,5 +62,5 @@ runs:
         mkdir "$config/attic"
         printf '[servers.publisher]\nendpoint = "%s/"\n' "$ENDPOINT" > "$config/attic/config.toml"
         mapfile -t outputs <<< "$PATHS"
-        nix shell github:NixOS/nixpkgs/478c8314389ef60a6286b825d8ab363ab62f73bd#attic-client \
-          -c env XDG_CONFIG_HOME="$config" attic push --no-closure "publisher:$CACHE" "${outputs[@]}"
+        nix shell --inputs-from "$GITHUB_ACTION_PATH/../.." nixpkgs#attic-client \
+          -c env XDG_CONFIG_HOME="$config" attic push "publisher:$CACHE" "${outputs[@]}"

@@ -42,10 +42,11 @@ pkgs.runCommand "attic-actions-check"
 
     # Exercise failure and cleanup without contacting a publisher.
     nix() {
-      config=''${5#XDG_CONFIG_HOME=}
+      while [[ $1 != -c ]]; do shift || return 1; done
+      config=''${3#XDG_CONFIG_HOME=}
       echo "$config" > config-path
       cat "$config/attic/config.toml" > client
-      printf '%s\n' "''${@:6}" > push
+      printf '%s\n' "''${@:4}" > push
       return 42
     }
     export -f nix
@@ -53,6 +54,6 @@ pkgs.runCommand "attic-actions-check"
     test "$result" = 42
     test ! -e "$(cat config-path)"
     printf '[servers.publisher]\nendpoint = "%s/"\n' "$ENDPOINT" | diff - client
-    printf '%s\n' attic push --no-closure publisher:ci "$PATHS" | diff - push
+    printf '%s\n' attic push publisher:ci "$PATHS" | diff - push
     touch "$out"
   ''
