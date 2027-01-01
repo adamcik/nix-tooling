@@ -1,0 +1,47 @@
+name: Publish to Attic
+description: >-
+  Push selected outputs after a trusted build. Run attic-setup with the publisher
+  identity before building in the same job. Bind that identity to a separate
+  publishing workflow.
+
+inputs:
+  endpoint:
+    description: >-
+      HTTPS proxy origin without a trailing slash. Serve anonymous cache config
+      without delegating elsewhere and inject push credentials only for missing
+      paths and uploads.
+    required: true
+  cache:
+    description: Target cache name.
+    required: true
+  paths:
+    description: >-
+      Store outputs, one per line from nix build --print-out-paths. Attic also
+      pushes their runtime dependencies, subject to the upstream cache filter.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Validate publisher settings and outputs
+      shell: bash
+      env:
+        ENDPOINT: ${{ inputs.endpoint }}
+        CACHE: ${{ inputs.cache }}
+        PATHS: ${{ inputs.paths }}
+      run: bash "$GITHUB_ACTION_PATH/../attic.sh" publish
+
+    - name: Push selected outputs and their dependencies
+      shell: bash
+      env:
+        ENDPOINT: ${{ inputs.endpoint }}
+        CACHE: ${{ inputs.cache }}
+        PATHS: ${{ inputs.paths }}
+      run: |
+        config=$(mktemp -d)
+        trap 'rm -rf -- "$config"' EXIT
+        mkdir "$config/attic"
+        printf '[servers.publisher]\nendpoint = "%s/"\n' "$ENDPOINT" > "$config/attic/config.toml"
+        mapfile -t outputs <<< "${PATHS%$'\n'}"
+        nix shell --inputs-from "$GITHUB_ACTION_PATH/../.." nixpkgs#attic-client \
+          -c env XDG_CONFIG_HOME="$config" attic push "publisher:$CACHE" "${outputs[@]}"

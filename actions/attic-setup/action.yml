@@ -1,0 +1,66 @@
+name: Set up Attic access
+description: >-
+  After nix-setup, connect once and configure cache reads for the job. Grant
+  id-token write only to trusted jobs. Use a read-only identity unless this
+  workflow also runs attic-publish, which needs access to both endpoints.
+
+inputs:
+  client-id:
+    description: Tailscale federated identity client ID for this workflow.
+    required: true
+  audience:
+    description: OIDC audience for this identity.
+    required: true
+  tag:
+    description: Single Tailscale tag for this identity including the tag prefix.
+    required: true
+  endpoint:
+    description: HTTPS reader origin without a trailing slash.
+    required: true
+  cache:
+    description: Public cache name on the reader.
+    required: true
+  public-key:
+    description: Pinned Nix signing public key including its name.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Validate identity and cache settings
+      shell: bash
+      env:
+        CLIENT_ID: ${{ inputs.client-id }}
+        AUDIENCE: ${{ inputs.audience }}
+        TAG: ${{ inputs.tag }}
+        ENDPOINT: ${{ inputs.endpoint }}
+        CACHE: ${{ inputs.cache }}
+        PUBLIC_KEY: ${{ inputs.public-key }}
+      run: bash "$GITHUB_ACTION_PATH/../attic.sh" setup
+
+    - name: Connect to Tailscale
+      uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+      with:
+        oauth-client-id: ${{ inputs.client-id }}
+        audience: ${{ inputs.audience }}
+        tags: ${{ inputs.tag }}
+
+    - name: Add available cache to Nix
+      shell: bash
+      env:
+        URL: ${{ inputs.endpoint }}/${{ inputs.cache }}
+        PUBLIC_KEY: ${{ inputs.public-key }}
+      run: |
+        if ! curl -fsS --max-time 10 "$URL/nix-cache-info" -o /dev/null; then
+          echo '::warning::Attic unavailable; continuing without the cache.'
+          exit 0
+        fi
+        delimiter=$(head -c 24 /dev/urandom | base64)
+        {
+          echo "NIX_CONFIG<<$delimiter"
+          printf '%s\n' "${NIX_CONFIG:-}"
+          echo "extra-substituters = $URL"
+          echo "extra-trusted-public-keys = $PUBLIC_KEY"
+          echo 'fallback = true'
+          echo "$delimiter"
+        } >> "$GITHUB_ENV"

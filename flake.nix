@@ -80,6 +80,7 @@
             inherit pkgs;
           };
           checks.nix-setup = import ./tests/nix-setup.nix { inherit pkgs; };
+          checks.attic = import ./tests/attic.nix { inherit pkgs; };
           checks.verify-actions-lock = import ./tests/verify-actions-lock.nix { inherit pkgs; };
           checks.nix-ci = import ./tests/nix-ci.nix { inherit pkgs; };
           checks.actionlint = import ./tests/actionlint.nix {
