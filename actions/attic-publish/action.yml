@@ -1,19 +1,10 @@
 name: Publish to Attic
 description: >-
-  After nix-setup and a trusted build, push selected outputs. Grant id-token write
-  only to trusted jobs. Bind the publisher identity to a separate workflow and
-  restrict its Tailscale tag to the publisher proxy.
+  Push selected outputs after a trusted build. Run attic-setup with the publisher
+  identity before building in the same job. Bind that identity to a separate
+  publishing workflow.
 
 inputs:
-  client-id:
-    description: Tailscale publisher federated identity client ID.
-    required: true
-  audience:
-    description: OIDC audience for the publisher.
-    required: true
-  tag:
-    description: Single publisher tag including the tag prefix.
-    required: true
   endpoint:
     description: >-
       HTTPS proxy origin without a trailing slash. Serve anonymous cache config
@@ -35,20 +26,10 @@ runs:
     - name: Validate publisher settings and outputs
       shell: bash
       env:
-        CLIENT_ID: ${{ inputs.client-id }}
-        AUDIENCE: ${{ inputs.audience }}
-        TAG: ${{ inputs.tag }}
         ENDPOINT: ${{ inputs.endpoint }}
         CACHE: ${{ inputs.cache }}
         PATHS: ${{ inputs.paths }}
       run: bash "$GITHUB_ACTION_PATH/../attic.sh" publish
-
-    - name: Connect publisher
-      uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
-      with:
-        oauth-client-id: ${{ inputs.client-id }}
-        audience: ${{ inputs.audience }}
-        tags: ${{ inputs.tag }}
 
     - name: Push selected outputs and their dependencies
       shell: bash

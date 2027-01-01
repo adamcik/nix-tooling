@@ -1,17 +1,18 @@
-name: Set up Attic read access
+name: Set up Attic access
 description: >-
-  After nix-setup, add a public cache for later steps in a trusted job with
-  id-token write. Restrict this workflow's Tailscale identity to read access.
+  After nix-setup, connect once and configure cache reads for the job. Grant
+  id-token write only to trusted jobs. Use a read-only identity unless this
+  workflow also runs attic-publish, which needs access to both endpoints.
 
 inputs:
   client-id:
-    description: Tailscale reader federated identity client ID.
+    description: Tailscale federated identity client ID for this workflow.
     required: true
   audience:
-    description: OIDC audience for the reader.
+    description: OIDC audience for this identity.
     required: true
   tag:
-    description: Single reader tag including the tag prefix.
+    description: Single Tailscale tag for this identity including the tag prefix.
     required: true
   endpoint:
     description: HTTPS reader origin without a trailing slash.
@@ -26,7 +27,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Validate reader settings
+    - name: Validate identity and cache settings
       shell: bash
       env:
         CLIENT_ID: ${{ inputs.client-id }}
@@ -37,7 +38,7 @@ runs:
         PUBLIC_KEY: ${{ inputs.public-key }}
       run: bash "$GITHUB_ACTION_PATH/../attic.sh" setup
 
-    - name: Connect reader
+    - name: Connect to Tailscale
       uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
       with:
         oauth-client-id: ${{ inputs.client-id }}

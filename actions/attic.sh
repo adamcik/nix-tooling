@@ -1,4 +1,4 @@
-# Shared by both actions before enrolling the runner.
+# Validate the inputs supplied to each Attic action.
 set -eu
 export LC_ALL=C
 
@@ -7,14 +7,14 @@ reject() {
   exit 1
 }
 
-[[ $CLIENT_ID =~ ^[a-zA-Z0-9_-]+$ ]] || reject client-id
-[[ $AUDIENCE =~ ^[a-zA-Z0-9._:/+=-]+$ ]] || reject audience
-[[ $TAG =~ ^tag:[a-z][a-z0-9-]*$ ]] || reject tag
 [[ $ENDPOINT =~ ^https://[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?$ ]] || reject endpoint
 [[ $CACHE =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || reject cache
 
 case $1 in
   setup)
+    [[ $CLIENT_ID =~ ^[a-zA-Z0-9_-]+$ ]] || reject client-id
+    [[ $AUDIENCE =~ ^[a-zA-Z0-9._:/+=-]+$ ]] || reject audience
+    [[ $TAG =~ ^tag:[a-z][a-z0-9-]*$ ]] || reject tag
     [[ $PUBLIC_KEY =~ ^[a-zA-Z0-9._-]+:[a-zA-Z0-9+/]{43}=$ ]] || reject public-key
     ;;
   publish)

@@ -14,7 +14,7 @@ pkgs.runCommand "attic-actions-check"
       cat "$GITHUB_ACTION_PATH/action.yml" > action.yml
       action-validator action.yml
       yq -r '.runs.steps[0].run' action.yml > validate-$role
-      yq -r '.runs.steps[2].run' action.yml > "$role"
+      yq -r '.runs.steps[-1].run' action.yml > "$role"
       shellcheck -s bash validate-$role "$role"
     done
 
@@ -22,11 +22,13 @@ pkgs.runCommand "attic-actions-check"
     export PUBLIC_KEY="ci:$(head -c32 /dev/zero | base64)" URL="$ENDPOINT/$CACHE"
     export PATHS=$'${pkgs.bash}\n${pkgs.coreutils}'
     bash validate-setup
-    bash validate-publish
-    PATHS="$PATHS"$'\n' bash validate-publish
     for bad in TAG=tag:a,tag:b ENDPOINT=http://cache.example CACHE=../other PUBLIC_KEY="$PUBLIC_KEY"$'\nfallback = false'; do
       if env "$bad" bash validate-setup > rejected.log; then exit 1; fi
     done
+    # Publishing reuses the connection without receiving identity inputs.
+    unset CLIENT_ID AUDIENCE TAG
+    bash validate-publish
+    PATHS="$PATHS"$'\n' bash validate-publish
     for bad in "" $'\n' /nix/store "$PATHS"$'\n--stdin' "$PATHS"$'\n\n'"$PATHS"; do
       if PATHS="$bad" bash validate-publish > rejected.log; then exit 1; fi
     done
