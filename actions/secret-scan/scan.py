@@ -75,6 +75,7 @@ def main():
                     "git",
                     "/repository",
                     *selection,
+                    "--config=@config@",
                     "--validate=false",
                     "--analyze=false",
                     "--no-allow-signatures",

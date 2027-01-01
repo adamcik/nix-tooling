@@ -7,6 +7,7 @@
   (
     pkgs.replaceVars ../actions/secret-scan/scan.py {
       betterleaks = "${betterleaks}/bin/betterleaks";
+      config = ../actions/secret-scan/betterleaks.toml;
       git = "${pkgs.git}/bin/git";
       version = betterleaks.version;
       bubblewrap = "${pkgs.bubblewrap}/bin/bwrap";
