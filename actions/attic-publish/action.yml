@@ -61,6 +61,6 @@ runs:
         trap 'rm -rf -- "$config"' EXIT
         mkdir "$config/attic"
         printf '[servers.publisher]\nendpoint = "%s/"\n' "$ENDPOINT" > "$config/attic/config.toml"
-        mapfile -t outputs <<< "$PATHS"
+        mapfile -t outputs <<< "${PATHS%$'\n'}"
         nix shell --inputs-from "$GITHUB_ACTION_PATH/../.." nixpkgs#attic-client \
           -c env XDG_CONFIG_HOME="$config" attic push "publisher:$CACHE" "${outputs[@]}"

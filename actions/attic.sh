@@ -20,6 +20,7 @@ case $1 in
   publish)
     while IFS= read -r path; do
       [[ $path =~ ^/nix/store/[0-9abcdfghijklmnpqrsvwxyz]{32}-[a-zA-Z0-9+._?=-]+$ ]] || reject paths
-    done <<< "$PATHS"
+    done <<< "${PATHS%$'\n'}"
     ;;
+  *) reject operation ;;
 esac

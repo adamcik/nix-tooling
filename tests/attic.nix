@@ -23,10 +23,11 @@ pkgs.runCommand "attic-actions-check"
     export PATHS=$'${pkgs.bash}\n${pkgs.coreutils}'
     bash validate-setup
     bash validate-publish
+    PATHS="$PATHS"$'\n' bash validate-publish
     for bad in TAG=tag:a,tag:b ENDPOINT=http://cache.example CACHE=../other PUBLIC_KEY="$PUBLIC_KEY"$'\nfallback = false'; do
       if env "$bad" bash validate-setup > rejected.log; then exit 1; fi
     done
-    for bad in "" /nix/store "$PATHS"$'\n--stdin'; do
+    for bad in "" $'\n' /nix/store "$PATHS"$'\n--stdin' "$PATHS"$'\n\n'"$PATHS"; do
       if PATHS="$bad" bash validate-publish > rejected.log; then exit 1; fi
     done
 
@@ -50,7 +51,7 @@ pkgs.runCommand "attic-actions-check"
       return 42
     }
     export -f nix
-    bash -e publish || result=$?
+    PATHS="$PATHS"$'\n' bash -e publish || result=$?
     test "$result" = 42
     test ! -e "$(cat config-path)"
     printf '[servers.publisher]\nendpoint = "%s/"\n' "$ENDPOINT" | diff - client
