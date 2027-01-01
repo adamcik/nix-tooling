@@ -1,0 +1,64 @@
+name: Publish to Attic
+description: >-
+  After nix-setup and a trusted build, push selected outputs. Grant id-token write
+  only to trusted jobs. Bind the publisher identity to a separate workflow and
+  restrict its Tailscale tag to the publisher proxy.
+
+inputs:
+  client-id:
+    description: Tailscale publisher federated identity client ID.
+    required: true
+  audience:
+    description: OIDC audience for the publisher.
+    required: true
+  tag:
+    description: Single publisher tag including the tag prefix.
+    required: true
+  endpoint:
+    description: >-
+      HTTPS proxy origin without a trailing slash. Serve anonymous cache config
+      without delegating elsewhere and inject push credentials only for missing
+      paths and uploads.
+    required: true
+  cache:
+    description: Target cache name.
+    required: true
+  paths:
+    description: Explicit store outputs, one per line from nix build --print-out-paths (no closure).
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Validate publisher settings and outputs
+      shell: bash
+      env:
+        CLIENT_ID: ${{ inputs.client-id }}
+        AUDIENCE: ${{ inputs.audience }}
+        TAG: ${{ inputs.tag }}
+        ENDPOINT: ${{ inputs.endpoint }}
+        CACHE: ${{ inputs.cache }}
+        PATHS: ${{ inputs.paths }}
+      run: bash "$GITHUB_ACTION_PATH/../attic.sh" publish
+
+    - name: Connect publisher
+      uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+      with:
+        oauth-client-id: ${{ inputs.client-id }}
+        audience: ${{ inputs.audience }}
+        tags: ${{ inputs.tag }}
+
+    - name: Push selected outputs
+      shell: bash
+      env:
+        ENDPOINT: ${{ inputs.endpoint }}
+        CACHE: ${{ inputs.cache }}
+        PATHS: ${{ inputs.paths }}
+      run: |
+        config=$(mktemp -d)
+        trap 'rm -rf -- "$config"' EXIT
+        mkdir "$config/attic"
+        printf '[servers.publisher]\nendpoint = "%s/"\n' "$ENDPOINT" > "$config/attic/config.toml"
+        mapfile -t outputs <<< "$PATHS"
+        nix shell github:NixOS/nixpkgs/478c8314389ef60a6286b825d8ab363ab62f73bd#attic-client \
+          -c env XDG_CONFIG_HOME="$config" attic push --no-closure "publisher:$CACHE" "${outputs[@]}"
