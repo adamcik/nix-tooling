@@ -14,7 +14,7 @@ reject() {
 [[ $CACHE =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || reject cache
 
 case $1 in
-  read)
+  setup)
     [[ $PUBLIC_KEY =~ ^[a-zA-Z0-9._-]+:[a-zA-Z0-9+/]{43}=$ ]] || reject public-key
     ;;
   publish)

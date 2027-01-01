@@ -9,7 +9,7 @@ pkgs.runCommand "attic-actions-check"
   }
   ''
     shellcheck -s bash ${../actions/attic.sh}
-    for role in read publish; do
+    for role in setup publish; do
       export GITHUB_ACTION_PATH=${../actions}/attic-$role
       cat "$GITHUB_ACTION_PATH/action.yml" > action.yml
       action-validator action.yml
@@ -21,10 +21,10 @@ pkgs.runCommand "attic-actions-check"
     export CLIENT_ID=client AUDIENCE=audience TAG=tag:ci CACHE=ci ENDPOINT=https://cache.example
     export PUBLIC_KEY="ci:$(head -c32 /dev/zero | base64)" URL="$ENDPOINT/$CACHE"
     export PATHS=$'${pkgs.bash}\n${pkgs.coreutils}'
-    bash validate-read
+    bash validate-setup
     bash validate-publish
     for bad in TAG=tag:a,tag:b ENDPOINT=http://cache.example CACHE=../other PUBLIC_KEY="$PUBLIC_KEY"$'\nfallback = false'; do
-      if env "$bad" bash validate-read > rejected.log; then exit 1; fi
+      if env "$bad" bash validate-setup > rejected.log; then exit 1; fi
     done
     for bad in "" /nix/store "$PATHS"$'\n--stdin'; do
       if PATHS="$bad" bash validate-publish > rejected.log; then exit 1; fi
@@ -33,9 +33,9 @@ pkgs.runCommand "attic-actions-check"
     export GITHUB_ENV=$PWD/job-env NIX_CONFIG='cores = 2'
     curl() { return "$status"; }
     export -f curl
-    status=1 bash -e read
+    status=1 bash -e setup
     test ! -e job-env
-    status=0 bash -e read
+    status=0 bash -e setup
     grep -Fx "$NIX_CONFIG" job-env
     grep -Fx "extra-substituters = $URL" job-env
     grep -Fx "extra-trusted-public-keys = $PUBLIC_KEY" job-env

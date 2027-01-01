@@ -1,4 +1,4 @@
-name: Read from Attic
+name: Set up Attic read access
 description: >-
   After nix-setup, add a public cache for later steps in a trusted job with
   id-token write. Restrict this workflow's Tailscale identity to read access.
@@ -35,7 +35,7 @@ runs:
         ENDPOINT: ${{ inputs.endpoint }}
         CACHE: ${{ inputs.cache }}
         PUBLIC_KEY: ${{ inputs.public-key }}
-      run: bash "$GITHUB_ACTION_PATH/../attic.sh" read
+      run: bash "$GITHUB_ACTION_PATH/../attic.sh" setup
 
     - name: Connect reader
       uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
